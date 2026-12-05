@@ -47,7 +47,8 @@ which uses your own Claude login.
   Antigravity or your own) can run in a tab of their own; this part is
   still being finished.
 
-Linux for now; builds for Windows and macOS are on the way.
+Linux for now, cloned and built from source ([below](#run-it-in-a-window-no-install));
+Windows and macOS are on the way.
 
 ### What the token savers save
 
@@ -113,6 +114,16 @@ instead.
 (The old `@zed-industries/claude-code-acp` package is deprecated.)
 
 ## Run it in a window (no install)
+
+With the packages above installed:
+
+```sh
+git clone https://github.com/ronmurphy/PlasmaLLM.git
+cd PlasmaLLM
+scripts/run.sh
+```
+
+The first run builds it (a few minutes); later runs build only what changed.
 
 ```sh
 scripts/run.sh                         # builds what changed, then opens the window
