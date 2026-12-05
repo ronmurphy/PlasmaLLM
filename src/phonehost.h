@@ -408,6 +408,12 @@ private:
 
     // The to-do list (phonetodo.cpp, version 17).
     void onTodoRequest(QWebSocket *socket, const QJsonValue &id, const QJsonObject &params);
+    // Files for devices (phonestorage.cpp, version 31): a file saved into a
+    // chat's folder, a folder's journal, and session/new's folder made
+    // (empty if made or already there, else why not).
+    void onPutFileRequest(QWebSocket *socket, const QJsonValue &id, const QJsonObject &params);
+    void onJournalRequest(QWebSocket *socket, const QJsonValue &id, const QJsonObject &params);
+    static QString makeChatFolder(const QString &cwd);
     // phoneblast.cpp (version 24): blast_radius's card to the devices
     // following its chat, "Not a problem" from a device, and a mark to every
     // device following a chat in that folder.

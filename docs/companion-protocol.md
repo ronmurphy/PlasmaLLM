@@ -5,8 +5,11 @@ How a companion app (DroidACP) talks to PlasmaLLM's phone access
 docs link here. The plan and its reasons are in
 [phone-companion-plan.md](phone-companion-plan.md).
 
-**Current version: 30** (2026-12-04): the agent's suggested switch of
-model (`_plasmallm/model_switch`, below). Versions 26–29 (2026-12-03):
+**Current version: 31** (2026-12-05): files from a device into a chat's
+folder (`_plasmallm/put_file`), a folder's journal (`_plasmallm/journal`)
+and a new chat's folder made (`createFolder`), below. Version 30
+(2026-12-04): the agent's suggested switch of model
+(`_plasmallm/model_switch`, below). Versions 26–29 (2026-12-03):
 each tab's prompt cache (`cache`, and after a compaction), the Claude
 plan's use (`plan` in `_plasmallm/state`), and `/all` and `/msg` from a
 device; "Versions" has each. Version 25 (2026-12-02): each device follows its own tab, so
@@ -108,6 +111,7 @@ agent process. The phone is a second screen for the chat open in PlasmaLLM.
 | `_plasmallm/todo` | Version 17: a folder's to-do list, read only (see "The to-do list"). |
 | `_plasmallm/break` | Version 19: a tab's pixel person to the break room or back (see "The break room"). |
 | `_plasmallm/history` | Version 22: the page of the open chat's history before a cursor (see "Shorter history"). |
+| `_plasmallm/put_file`, `_plasmallm/journal` | Version 31: a file saved into a chat's folder, and a folder's journal (see "Files and the journal"). |
 | anything else | Error `-32601` (`unsupported`). |
 
 ### Folders (`cwd`)
@@ -118,7 +122,9 @@ agent process. The phone is a second screen for the chat open in PlasmaLLM.
   doesn't resolve symlinks. So to open a chat from `session/list` without
   switching folders by mistake, pass the `cwd` that `session/list` (or
   `_meta.plasmallm`) gives for it.
-- A folder that doesn't exist is refused (`no_folder`).
+- A folder that doesn't exist is refused (`no_folder`), unless
+  `session/new` asks for it to be made (version 31, "Files and the
+  journal").
 
 ### From PlasmaLLM to the phone
 
@@ -731,6 +737,50 @@ an agent's tool, the user's editor, another device. Also when the list is
 made or deleted. A device that shows it asks again. Changes come about 0.3 s
 after the file settles; another file in the folder changing sends nothing.
 
+## Files and the journal (version 31)
+
+For a companion app that keeps a folder for each thing it works on (the
+user's idea, 2026-12-05: one folder a character, with notes, session logs
+and pictures from the phone). A device could already ask the agent to
+write files; these save what the agent can't, such as a picture it has
+only seen, and show what the agents wrote in the project's journal.
+
+**`_plasmallm/put_file {path, data, overwrite?}`** saves a file:
+- `path`: relative to the device's tab's folder, or absolute (`~` is
+  expanded). It must be inside the folder of a chat open in one of
+  PlasmaLLM's tabs, or a folder in it; missing folders are made.
+- Never into a hidden file or folder (a part starting with a dot below the
+  chat's folder: `.git`, `.claude`, `.env`), and never through a link that
+  leads out of the chat's folder.
+- `data`: the file's bytes in base64, at most 32 MB.
+- `overwrite: true` replaces a file that's there; without it, that's an
+  error.
+- The answer: `{"path": "/home/me/Characters/Ayla/shot.png", "bytes": 48213,
+  "replaced": false}`. The computer's log notes which device saved what.
+- Errors: `invalid_params` (no path, data that isn't base64, a folder's
+  path), `no_folder` (a relative path with no chat open), `outside_folder`,
+  `hidden_path`, `exists`, `too_big` and `unwritable`.
+
+**`_plasmallm/journal {cwd?, limit?}`** reads a folder's project journal,
+the one the agents keep with `journal_write` and the Journal side tab
+shows: no `cwd` (or an empty one) means the device's tab's folder. The
+answer, newest first, at most `limit` entries (default 20, up to 100):
+
+```json
+{"cwd": "/home/me/Characters/Ayla", "project": "Ayla", "total": 12,
+ "entries": [{"day": "2026-12-05", "time": "17:31", "source": "tab Ayla · Claude",
+              "chatId": "62c2166b-…", "text": "**Where I am:** …"}]}
+```
+
+- `text` is Markdown, as written; `chatId` is null when unknown. A folder
+  with no journal has no entries.
+- Errors: `no_folder`.
+
+**`session/new` with `_meta.plasmallm.createFolder: true`** makes the
+chat's folder (`cwd`) when it isn't there, with the folders above it, if it
+is inside the home folder and not in a hidden one. Otherwise the answer is
+`no_folder`, saying why, and nothing is made.
+
 ## A message while the agent works (version 23)
 
 TASKLIST item 41: the user can write to the agent while
@@ -1210,6 +1260,10 @@ the message (which is for people, and may change). Some also name a chat in
 | `close_failed` | -32603 | the other Claude didn't exit within 10 s of a retry with `openElsewhere: "close"` (version 3). Same data as `open_elsewhere` | the chat the computer stays on (from version 25, the device's own tab's) |
 | `not_found` | -32602 | `session/load` or `resume` of a chat that isn't in the agent's list for that folder (deleted, or never saved); the computer stays on its chat. `_plasmallm/history` with a cursor from another chat or an earlier opening, or for a chat that isn't open (version 22): open the chat again | the chat asked for |
 | `not_pending` | -32602 | `_plasmallm/model_switch_answer` for a card that no longer takes that answer (version 30) | |
+| `outside_folder` | -32602 | `_plasmallm/put_file` to a path outside every open chat's folder, or through a link leading out (version 31) | |
+| `hidden_path` | -32602 | `_plasmallm/put_file` into a hidden file or folder (version 31) | |
+| `exists` | -32602 | `_plasmallm/put_file` over a file without `overwrite` (version 31) | |
+| `unwritable` | -32603 | `_plasmallm/put_file` couldn't save the file (version 31) | |
 | `turn_error` | -32603 | the turn ended with an error (the chat on the computer says more) | |
 | `invalid_params` | -32602 | no `sessionId`, an empty prompt; `_plasmallm/blast_not_a_problem` without a `key`, or with a `notAProblem` that isn't a boolean (version 24); `_plasmallm/model_switch_answer` without a `key` or with another `choice` (version 30); `/all` or `/msg` with nothing to send, with blocks other than its text, or in the widget (version 29) | the chat |
 | `unknown_tab` | -32602 | `/msg` naming no tab, or a word that is no tab's name first; the message names the tabs (version 29) | the chat |
@@ -1219,7 +1273,7 @@ the message (which is for people, and may change). Some also name a chat in
 | `no_tab` | -32602 | `show_tab` or `close_tab` (version 15), or `break` (version 19), with a `tabId` no tab has | |
 | `last_tab` | -32602 | `close_tab` of the window's last tab (version 15) | |
 | `tab_not_closed` | -32603 | the window didn't close the tab (version 15) | |
-| `too_big` | -32602 | `_plasmallm/todo` of a list over 256 KB (version 17) | |
+| `too_big` | -32602 | `_plasmallm/todo` of a list over 256 KB (version 17); `_plasmallm/put_file` of a file over 32 MB (version 31) | |
 | `unreadable` | -32603 | `_plasmallm/todo` of a list PlasmaLLM couldn't read; the message says why (version 17) | |
 
 Errors from the agent itself (`session/list`, `session/set_config_option`)
@@ -1438,6 +1492,12 @@ note here.
   agent's suggested switch of model"; TASKLIST item 68, agreed with
   DroidACP): `_plasmallm/model_switch`, `_plasmallm/model_switch_answer`,
   the card in the history, and the `not_pending` error.
+- **31** (2026-12-05): files and the journal (above, "Files and the
+  journal"; the user's go, for a companion app's folder a character):
+  `_plasmallm/put_file`, `_plasmallm/journal`, `session/new`'s
+  `createFolder`, and the `outside_folder`, `hidden_path`, `exists`,
+  `too_big` and `unwritable` errors. Nothing changes for a device that
+  sends none of them.
 
 ## Version 2: the tablet
 

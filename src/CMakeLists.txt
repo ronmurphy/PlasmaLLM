@@ -40,6 +40,7 @@ target_sources(plasmallmbackend PRIVATE
     phonetablet.cpp
     phonefiles.cpp
     phonehistory.cpp
+    phonestorage.cpp
     phonetodo.cpp
     phoneblast.cpp
     phoneswitch.cpp

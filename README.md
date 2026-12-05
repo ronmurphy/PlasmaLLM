@@ -91,6 +91,41 @@ it reads back less than a tenth as much.
 
 ![Two lines from Plasma LLM's chat: "Compacting the chat, as the agent asked." and "Compacted the chat: 233k → 22k tokens, in 45 s"](docs/images/compaction-real.png)
 
+### One afternoon, measured
+
+Plasma LLM writes down each turn's real token counts and cost (see "What
+uses the tokens" below). This is one afternoon of it: four hours, agents
+in four projects working in their own tabs, on Claude Opus 5.5.
+
+![Plasma LLM's token log for one afternoon, $37.87 in all. Cost by project: the character app $27.81, Plasma LLM $7.55, DroidACP $1.69, the home folder $0.83, about half of the two biggest spent rereading the chat. Each chat's context climbs to about 250k tokens and drops to about 25k at each of five compactions. Cost by who started the turn: you $28.06, notes from other agents $5.56, the app $3.27, compactions $0.97. Tool results: shell commands 653k characters, file reads 71k, everything else small.](docs/images/token-day-measured.png)
+
+In plain words:
+
+- **Every step rereads the chat.** Each time Claude takes a step, it reads
+  the whole chat again from its cache. That's cheap per token, but it adds
+  up: half of the afternoon's $37.87 went on it. Each word that went into
+  a chat was read again about 70 times before the chat was compacted, so
+  a chat's length matters more than anything else.
+- **Compacting paid for itself many times over.** Five compactions cost
+  $0.97 in all, and each took a chat from about 250k tokens down to about
+  25k (the drops in the second chart). Without them, the same work would
+  have cost about $33 more ($71 instead of $38), with Claude compacting
+  only near 1M by itself.
+- **Compacting before the cache goes cold** saved one more rewrite: a chat
+  left idle for an hour was compacted five minutes before its cache
+  expired, so the next message didn't pay to store 190k tokens again
+  (about $1.10).
+- **Command output is what tools add most** (653k characters, about 160k
+  tokens), even after RTK kept 41% of it
+  out that day. That's where the next savings are.
+
+These are estimates in one way: the "without" figure assumes each turn
+would have made as many requests, and after a compaction an agent
+sometimes reads a file again, which isn't counted. The costs themselves
+are the agent's own, and they match the token counts at Opus 5.5's prices
+(cache reads 0.05× the input price, one-hour cache writes 2×, output 5×).
+`scripts/token_day_chart.py` draws the same chart from your own log.
+
 ## What you need
 
 The packages below are for Arch / CachyOS.
@@ -444,7 +479,10 @@ Run with `--help` for all options.
   the laptop and a phone can show two chats at once: opening a chat on a
   device never moves the laptop, and a chat no tab has opens in the
   device's own tab when nobody else uses it, otherwise in a new tab in the
-  back. Older devices follow the tab in front. Settings → Pixel people →
+  back. Older devices follow the tab in front. A companion app can also save
+  a file into a chat's folder (a phone's screenshot, which the agent can see
+  but not save), read a folder's journal, and have a new chat's folder made
+  inside the home folder (companion protocol 31). Settings → Pixel people →
   "Switch tabs with" picks the tab bar and pixel people (the default), the
   tab bar only, or the pixel people only: then there's no tab bar, each
   person carries its project's name and the marks (the device badge, the
@@ -1165,8 +1203,10 @@ pictures that an agent sent only in `rawOutput` (as Codex does) reaching
 the phones in the tool's content, pictures only pointed to on the laptop
 (a tool's link, SendUserFile, a file a reply names) reaching them as
 pictures (and from the extra agent paths, which the agent adds to with
-`extra_paths` and the window saves), and a project's to-do list read from a phone, with word when it
-changes.
+`extra_paths` and the window saves), a project's to-do list read from a phone, with word when it
+changes, and files saved from a phone (refused outside a chat's folder,
+into hidden ones, through a link or over a file), the journal read, and a
+new chat's folder made only inside the home folder.
 
 `tests/history_test.py` tests shorter histories for phones on long saved
 chats of the mock: a device that doesn't ask gets the whole history as
@@ -1498,6 +1538,7 @@ src/                       C++ QML plugin (io.github.plasmallm.backend); Qt only
   phonetablet.cpp          phone access's tablet: the "tablet" MCP server, passing calls to the tablet's companion
   phonefiles.cpp           the tablet's shared folder: list_files, get_file and put_file, copied in chunks
   phonetodo.cpp            a folder's to-do list for devices, read only, and word when it changes
+  phonestorage.cpp         files from devices into a chat's folder, a folder's journal, a new chat's folder made
   phonehistory.cpp         a chat's history for devices: all of it, or its last messages and earlier pages
   phoneblast.cpp           blast_radius's card for devices, and their "Not a problem"
   planusage.*              the Claude plan's use (5-hour session and week), from Claude's usage updates, for every tab

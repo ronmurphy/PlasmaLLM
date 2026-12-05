@@ -257,7 +257,7 @@ def run(work, project, other, log):
     init = a.initialize()
     meta = init["_meta"]["plasmallm"]
     check(init["agentInfo"]["name"] == "mock-agent" and init["authMethods"] == [], "the agent's initialize, no sign-in", init)
-    check(meta["cwd"] == project and meta["version"] and meta["protocol"] == 30,
+    check(meta["cwd"] == project and meta["version"] and meta["protocol"] == 31,
           "_meta.plasmallm says the folder, app version and protocol version", meta)
     sid = a.request("session/new", {"cwd": project, "mcpServers": []})["sessionId"]
     state = a.wait(lambda m: m.get("method") == "_plasmallm/state", what="state")["params"]
@@ -511,6 +511,42 @@ def run(work, project, other, log):
     expect_error("a list over 256 KB", lambda: b.request("_plasmallm/todo", {"cwd": other}), reason="too_big")
     os.remove(os.path.join(other, "TASKLIST.md"))
 
+    print("Files from a device, and the journal (protocol 31)")
+    saved = b.request("_plasmallm/put_file", {"path": "pics/shot.png", "data": TINY_PNG})
+    shot = os.path.join(project, "pics", "shot.png")
+    check(saved == {"path": shot, "bytes": len(base64.b64decode(TINY_PNG)), "replaced": False}
+          and open(shot, "rb").read() == base64.b64decode(TINY_PNG),
+          "a file saved in the chat's folder, its folder made, a relative path in the device's tab's folder", saved)
+    expect_error("not over a file without overwrite", lambda: b.request("_plasmallm/put_file", {"path": shot, "data": "eA=="}),
+                 reason="exists")
+    again = b.request("_plasmallm/put_file", {"path": shot, "data": "eA==", "overwrite": True})
+    check(again["replaced"] is True and open(shot, "rb").read() == b"x", "with overwrite, replaced", again)
+    os.symlink(work, os.path.join(project, "away"))
+    for what, path, reason in [("not out of the folder with ..", "../escape.txt", "outside_folder"),
+                               ("not into a folder no chat is open in", os.path.join(work, "loose.txt"), "outside_folder"),
+                               ("not through a link that leads out", "away/linked.txt", "outside_folder"),
+                               ("not into a hidden folder", ".git/config", "hidden_path"),
+                               ("not as a hidden file", "notes/.env", "hidden_path")]:
+        expect_error(what, lambda: b.request("_plasmallm/put_file", {"path": path, "data": "eA=="}), reason=reason)
+    os.remove(os.path.join(project, "away"))
+    check(not os.path.exists(os.path.join(work, "escape.txt")) and not os.path.exists(os.path.join(work, "loose.txt"))
+          and not os.path.exists(os.path.join(work, "linked.txt")) and not os.path.exists(os.path.join(project, "notes")),
+          "and none of them wrote anything")
+    expect_error("data that isn't base64", lambda: b.request("_plasmallm/put_file", {"path": "x.txt", "data": "!!"}),
+                 reason="invalid_params")
+    expect_error("no path", lambda: b.request("_plasmallm/put_file", {"data": "eA=="}), reason="invalid_params")
+    shutil.rmtree(os.path.join(project, "pics"))
+    said = ask('tool journal_write {"text": "Where I am: testing the journal from a device."}')
+    check("Written in" in said, "the agent writes in the journal", said[-200:])
+    journal = b.request("_plasmallm/journal", {})
+    check(journal["cwd"] == project and journal["project"] and journal["total"] >= 1
+          and journal["entries"][0]["text"] == "Where I am: testing the journal from a device."
+          and re.fullmatch(r"\d{4}-\d\d-\d\d", journal["entries"][0]["day"]) and journal["entries"][0]["chatId"] == sid,
+          "a device reads the folder's journal, newest first, with its day, time and chat", journal)
+    check(len(b.request("_plasmallm/journal", {"cwd": project, "limit": 1})["entries"]) == 1, "and only as many as it asks for")
+    expect_error("the journal of a folder that isn't there", lambda: b.request("_plasmallm/journal", {"cwd": project + "/nope"}),
+                 reason="no_folder")
+
     print("A companion (says so in initialize)")
     d = Phone(OWN_PHONE, "companion D")
     d_init = d.initialize(companion=True)
@@ -684,7 +720,7 @@ def run(work, project, other, log):
         a.wait(is_ended, what="the app's turn ended")
     turn("tool devices {}")
     said = a.texts("agent_message_chunk")
-    check(f"Phone access: Listening on laptop:{PORT} (Tailscale, your devices only); companion protocol 30." in said
+    check(f"Phone access: Listening on laptop:{PORT} (Tailscale, your devices only); companion protocol 31." in said
           and "- pixel: phone-test 1, a plain ACP client, connected at" in said and "- tablet: phone-test 1" in said
           and "shows the chat in front here" in said,
           "the agent's devices tool lists the devices with their app, protocol and chat", said[-700:])
@@ -759,6 +795,23 @@ def run(work, project, other, log):
     sid4 = e.request("session/new", {"cwd": other, "mcpServers": []})["sessionId"]
     check(sid4 != sid3, "and its first new chat is a new one", (sid3, sid4))
     e.close()
+
+    print("A new chat's folder made (protocol 31)")
+    made = lambda cwd: {"cwd": cwd, "mcpServers": [], "_meta": {"plasmallm": {"createFolder": True}}}
+    expect_error("not outside the home folder", lambda: a.request("session/new", made(other + "/made")), "only inside the home folder",
+                 "no_folder")
+    hidden = os.path.join(os.path.expanduser("~"), f".plasmallm-phone-test-{os.getpid()}")
+    expect_error("not in a hidden folder", lambda: a.request("session/new", made(hidden + "/x")), reason="no_folder")
+    check(not os.path.exists(other + "/made") and not os.path.exists(hidden), "and neither was made")
+    home_test = os.path.join(os.path.expanduser("~"), f"plasmallm-phone-test-{os.getpid()}")
+    try:
+        character = os.path.join(home_test, "Character")
+        sid5 = a.request("session/new", made(character))["sessionId"]
+        state = a.wait(lambda m: m.get("method") == "_plasmallm/state" and m["params"]["sessionId"] == sid5, what="state")["params"]
+        check(os.path.isdir(character) and state["cwd"] == character, "inside the home folder, it's made and the chat opens there",
+              state)
+    finally:
+        shutil.rmtree(home_test, ignore_errors=True)
 
     a.close()
     b.close()

@@ -122,7 +122,7 @@ def first_run(stage, alpha, beta, log):
     wait_for_log(log, "phone access: Listening on laptop:%d" % PORT)
     phone = Phone(OWN_PHONE, "phone")
     meta = phone.request("initialize", init_params())["_meta"]["plasmallm"]
-    check(meta["protocol"] == 30, "PlasmaLLM speaks companion protocol 30", meta["protocol"])
+    check(meta["protocol"] == 31, "PlasmaLLM speaks companion protocol 31", meta["protocol"])
     first = meta["tabs"][0]
     check(len(meta["tabs"]) == 1 and first["agentId"] == "claude-acp" and len(first["tabId"]) > 0,
           "each tab says its agent (Claude's tab: claude-acp) and has a tab id", meta["tabs"])

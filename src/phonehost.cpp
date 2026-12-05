@@ -48,7 +48,7 @@ constexpr qint64 MaxBytesWaiting = 256 * 1024;
 
 // The companion protocol's version (docs/companion-protocol.md), sent as
 // _meta.plasmallm.protocol. It goes up whenever something is added or changed.
-constexpr int CompanionProtocolVersion = 30;
+constexpr int CompanionProtocolVersion = 31;
 // From this version a device follows a tab of its own, whichever is in front
 // here (docs/device-own-tab.md); before it, every device follows the front tab.
 constexpr int OwnTabVersion = 25;
@@ -1136,6 +1136,14 @@ void PhoneHost::onRequest(QWebSocket *socket, const QJsonValue &id, const QStrin
         onSwitchAnswer(socket, id, params); // version 30
         return;
     }
+    if (method == u"_plasmallm/put_file"_s) {
+        onPutFileRequest(socket, id, params); // version 31
+        return;
+    }
+    if (method == u"_plasmallm/journal"_s) {
+        onJournalRequest(socket, id, params); // version 31
+        return;
+    }
     // The tab this device follows: its own (version 25), or the front tab.
     AgentSession *tab = tabOf(*client);
     if (method == u"session/list"_s) {
@@ -1301,6 +1309,14 @@ void PhoneHost::openChat(QWebSocket *socket, const QJsonValue &id, const QString
 {
     // A tablet offered here counts whatever happens to the request.
     declareTablet(socket, params);
+    // Version 31: a new chat's folder made, if the device asks, inside the
+    // home folder (a companion app's folder for each character).
+    if (method == u"session/new"_s && params.value(u"_meta").toObject().value(u"plasmallm").toObject().value(u"createFolder").toBool()) {
+        if (const QString why = makeChatFolder(params.value(u"cwd").toString().trimmed()); !why.isEmpty()) {
+            sendError(socket, id, InvalidParamsCode, why, u"no_folder"_s);
+            return;
+        }
+    }
     // Version 22: how much of the chat's history it wants.
     if (const auto it = m_clients.find(socket); it != m_clients.end()) {
         const QJsonValue wanted = params.value(u"_meta").toObject().value(u"plasmallm").toObject().value(u"history");
