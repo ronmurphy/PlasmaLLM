@@ -15,7 +15,11 @@
 
 #include <QDateTime>
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QLocale>
+#include <QProcess>
+#include <QStandardPaths>
+#include <QTimer>
 
 using namespace Qt::StringLiterals;
 
@@ -64,6 +68,105 @@ QString resetText(qint64 ms)
     return u"%1, in %2"_s.arg(when, in);
 }
 
+// A tool's name as the agent reads it: mcp__plasmallm__screenshot is
+// "screenshot (plasmallm)".
+QString toolLabel(const QString &name)
+{
+    const QStringList parts = name.split(u"__"_s);
+    return parts.size() >= 3 && parts.first() == u"mcp"_s ? u"%1 (%2)"_s.arg(parts.mid(2).join(u"__"_s), parts.at(1)) : name;
+}
+
+// What this chat used, measured (TASKLIST item 65): the agent's own counts
+// from its turns, and what tools' results added since the last compaction,
+// by tool, the biggest first.
+QStringList measuredLines(const QList<QJsonObject> &lines, const TokenLog::Tools &turnTools)
+{
+    QStringList out;
+    qint64 input = 0, output = 0, read = 0, written = 0;
+    double cost = 0;
+    int counted = 0, costed = 0, uncosted = 0;
+    for (const QJsonObject &line : lines) {
+        if (line.value(u"cacheRead").isDouble() || line.value(u"input").isDouble()) {
+            ++counted;
+            if (line.contains(u"costTotal")) {
+                ++uncosted; // the first turn of a reopened chat
+            }
+            input += line.value(u"input").toInteger();
+            output += line.value(u"output").toInteger();
+            read += line.value(u"cacheRead").toInteger();
+            written += line.value(u"cacheWrite").toInteger();
+        }
+        if (line.value(u"cost").isDouble()) {
+            ++costed;
+            cost += line.value(u"cost").toDouble();
+        }
+    }
+    if (counted > 0) {
+        out << u"Measured in this chat (%1 turn%2, the agent's own counts; this turn's come when it ends): %3 tokens read from the "
+               "prompt cache, %4 written to it, %5 sent new, %6 written by the model%7."_s
+                   .arg(QString::number(counted), counted == 1 ? QString() : u"s"_s, tokens(read), tokens(written), tokens(input),
+                        tokens(output), costed == 0 ? QString()
+                                        : uncosted == 0 ? u"; $%1 at API prices"_s.arg(cost, 0, 'f', 2)
+                                                        : u"; $%1 at API prices, not counting %2 turn%3 just after the chat was reopened (the agent "
+                                                          "gives only the chat's total then)"_s.arg(cost, 0, 'f', 2).arg(uncosted).arg(uncosted == 1 ? QString() : u"s"_s));
+    } else if (costed > 0) {
+        out << u"Measured in this chat (%1 turn%2): $%3 at API prices."_s.arg(QString::number(costed), costed == 1 ? QString() : u"s"_s)
+                   .arg(cost, 0, 'f', 2);
+    }
+    bool compacted = false;
+    TokenLog::Tools tools = TokenLog::toolsSinceCompaction(lines, &compacted);
+    TokenLog::add(tools, turnTools);
+    qint64 total = 0;
+    QList<std::pair<QString, TokenLog::ToolUse>> ranked;
+    for (auto it = tools.cbegin(); it != tools.cend(); ++it) {
+        if (it->tokens() > 0) {
+            total += it->tokens();
+            ranked.append({it.key(), *it});
+        }
+    }
+    if (total <= 0) {
+        return out;
+    }
+    std::sort(ranked.begin(), ranked.end(), [](const auto &a, const auto &b) {
+        return a.second.tokens() > b.second.tokens();
+    });
+    out << u"What tools' results added %1: about %2 tokens (estimated from their size, about 4 characters a token):"_s.arg(
+        compacted ? u"since the last compaction"_s : u"in this chat so far"_s, tokens(total));
+    constexpr int Shown = 5;
+    for (int i = 0; i < std::min<int>(Shown, ranked.size()); ++i) {
+        const TokenLog::ToolUse &use = ranked.at(i).second;
+        QString what = u"%1 call%2"_s.arg(QString::number(use.calls), use.calls == 1 ? QString() : u"s"_s);
+        if (use.images > 0) {
+            what += u", %1 picture%2"_s.arg(QString::number(use.images), use.images == 1 ? QString() : u"s"_s);
+        }
+        out << u"- %1: %2%, about %3 (%4)"_s.arg(toolLabel(ranked.at(i).first), QString::number(percentOf(use.tokens(), total)),
+                                                 tokens(use.tokens()), what);
+    }
+    if (ranked.size() > Shown) {
+        qint64 rest = 0;
+        for (int i = Shown; i < ranked.size(); ++i) {
+            rest += ranked.at(i).second.tokens();
+        }
+        out << u"- %1 other tools: %2%, about %3"_s.arg(QString::number(ranked.size() - Shown), QString::number(percentOf(rest, total)),
+                                                        tokens(rest));
+    }
+    return out;
+}
+
+// RTK's day (`rtk gain -p --daily`): the command output it shortened before
+// agents read it, in this project, by its own count.
+QString rtkLine(const QJsonObject &day)
+{
+    const qint64 before = day.value(u"input_tokens").toInteger();
+    const qint64 saved = day.value(u"saved_tokens").toInteger();
+    if (before <= 0) {
+        return {};
+    }
+    return u"RTK, in this project today (every chat in it, by RTK's own count): command output of about %1 tokens reached the "
+           "agents as %2, %3 (%4%) kept out."_s.arg(tokens(before), tokens(day.value(u"output_tokens").toInteger()), tokens(saved),
+                                                   QString::number(percentOf(saved, before)));
+}
+
 struct PlanWindow {
     QString key; // PlanUsage::values()'s
     QString name;
@@ -95,7 +198,7 @@ QString AgentSession::contextWhere() const
     return u"the model's whole window, with nothing compacting it before"_s;
 }
 
-QString AgentSession::contextCheckText() const
+QString AgentSession::contextCheckText(const QJsonObject &rtkToday) const
 {
     if (m_contextUsed <= 0) {
         return u"No usage reported in this chat yet: it comes with the agent's replies, so ask again after one."_s;
@@ -108,6 +211,13 @@ QString AgentSession::contextCheckText() const
     if (point > 0) {
         lines << u"That's %1% of the way to %2 tokens, %3. About %4 left."_s.arg(QString::number(percent), tokens(point), contextWhere(),
                                                                                 tokens(qMax<qint64>(0, point - m_contextUsed)));
+    }
+    if (const QStringList measured = measuredLines(TokenLog::chatLines(m_sessionId), m_tokenLog.turnToolsSinceCompaction());
+        !measured.isEmpty()) {
+        lines << QString() << measured;
+    }
+    if (const QString rtk = rtkLine(rtkToday); !rtk.isEmpty()) {
+        lines << QString() << rtk;
     }
     lines << QString() << (percent >= WarnPercent
                   ? u"Past %1%: write down where you are now (what's done, what's next), so nothing is lost when it's compacted. "
@@ -290,5 +400,53 @@ void AgentSession::steerUsageWarning()
 
 void AgentSession::usageTool(int callId, const QString &tool)
 {
-    m_toolServer->reply(callId, McpServer::textResult(tool == u"week_check"_s ? weekCheckText() : contextCheckText()));
+    if (tool == u"week_check"_s) {
+        m_toolServer->reply(callId, McpServer::textResult(weekCheckText()));
+        return;
+    }
+    // context_check, with RTK's day in this project when it's installed
+    // (PLASMALLM_RTK_COMMAND for tests). Answered without it if RTK is slow.
+    QStringList command = QProcess::splitCommand(qEnvironmentVariable("PLASMALLM_RTK_COMMAND"));
+    if (command.isEmpty()) {
+        if (const QString rtk = QStandardPaths::findExecutable(u"rtk"_s); !rtk.isEmpty()) {
+            command = {rtk};
+        }
+    }
+    if (command.isEmpty() || m_contextUsed <= 0) {
+        m_toolServer->reply(callId, McpServer::textResult(contextCheckText()));
+        return;
+    }
+    auto *process = new QProcess(this);
+    auto answered = std::make_shared<bool>(false);
+    auto answer = [this, callId, process, answered](const QJsonObject &day) {
+        if (std::exchange(*answered, true)) {
+            return;
+        }
+        m_toolServer->reply(callId, McpServer::textResult(contextCheckText(day)));
+        process->deleteLater();
+    };
+    connect(process, &QProcess::finished, this, [process, answer](int code, QProcess::ExitStatus status) {
+        QJsonObject today;
+        if (status == QProcess::NormalExit && code == 0) {
+            const QString date = QDate::currentDate().toString(Qt::ISODate);
+            for (const QJsonValue &day : QJsonDocument::fromJson(process->readAllStandardOutput()).object().value(u"daily").toArray()) {
+                if (day.toObject().value(u"date").toString() == date) {
+                    today = day.toObject();
+                }
+            }
+        }
+        answer(today);
+    });
+    connect(process, &QProcess::errorOccurred, this, [answer](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart) {
+            answer({}); // no finished() follows
+        }
+    });
+    QTimer::singleShot(3000, process, [process] {
+        process->kill(); // finished() answers, without RTK's line
+    });
+    process->setWorkingDirectory(effectiveCwd());
+    process->setStandardInputFile(QProcess::nullDevice());
+    const QString program = command.takeFirst();
+    process->start(program, command + QStringList{u"gain"_s, u"-p"_s, u"--daily"_s, u"--format"_s, u"json"_s});
 }

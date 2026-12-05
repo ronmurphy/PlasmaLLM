@@ -5,7 +5,11 @@ How a companion app (DroidACP) talks to PlasmaLLM's phone access
 docs link here. The plan and its reasons are in
 [phone-companion-plan.md](phone-companion-plan.md).
 
-**Current version: 25** (2026-12-02): each device follows its own tab, so
+**Current version: 30** (2026-12-04): the agent's suggested switch of
+model (`_plasmallm/model_switch`, below). Versions 26–29 (2026-12-03):
+each tab's prompt cache (`cache`, and after a compaction), the Claude
+plan's use (`plan` in `_plasmallm/state`), and `/all` and `/msg` from a
+device; "Versions" has each. Version 25 (2026-12-02): each device follows its own tab, so
 the laptop and a phone can show two chats at once. Opening a chat from a
 device no longer moves the laptop: the chat opens in the device's own tab
 when nobody else uses it, otherwise in a new tab in the back. The tablet

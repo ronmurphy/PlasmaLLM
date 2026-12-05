@@ -508,6 +508,10 @@ Run with `--help` for all options.
   per request, only for an hour's cache (a five-minute one would compact
   at every pause), never one already cold, not while a turn runs, and
   not while the agent waits with `wake_me` (it's in the middle of a task).
+  Claude's adapter (claude-agent-acp 0.115 and later) has a compaction of
+  its own like it; Plasma LLM switches that off for its Claude tabs
+  (`idleCompaction: false` when a chat starts or is reopened), so a chat
+  isn't compacted twice and this setting decides.
 - **The agent's own usage** (TASKLIST item 45): `context_check` tells the
   agent how full its chat is and how far from where it gets compacted
   (the app's point, the agent's own, or the model's window), and
@@ -529,6 +533,23 @@ Run with `--help` for all options.
   after that turn (only after it, so idle tabs aren't woken, and after a
   message the user typed meanwhile), once per warning. Phones get the
   plan's use too (companion protocol 28), for DroidACP's usage bar.
+- **What uses the tokens** (TASKLIST item 65): the app writes down each
+  turn in `<data>/plasmallm/tokens/<day>.jsonl` (one line a turn, every
+  project and chat). Each line has the agent's real counts as it gave them
+  when the turn ended (Claude: new input, cache reads and writes, output,
+  also by model), the turn's cost and who started it (and the slash
+  command, if it was one), and any compaction with its before and after.
+  The cost is the change in Claude's running total for the chat. A reopened
+  chat brings its total back, so its first turn has only that total, not a
+  cost of its own. Claude's adapter reports the app's `/compact` without a
+  cost and adds it to the chat's next turn, whose line then says
+  `costIncludesCompaction`. Its tools' results are added up by size:
+  text by its characters, pictures by their pixels, and a subagent's tools
+  apart, as they stay in the subagent's own context. `context_check` ends
+  with this chat's measured totals, what tools' results added since the
+  last compaction (the biggest first), and, when RTK is installed, its
+  count of the command output it shortened in this project today
+  (`rtk gain`). It's all on this computer and sent nowhere.
 - **Other agents** (window only, being built: TASKLIST item 8): a tab can
   run another ACP agent than Claude, one agent per tab. The new-tab menu's
   "With Another Agent" lists the ones being made to work here (OpenAI's
@@ -1234,6 +1255,19 @@ can't be steered gets it with its next message, with no turn of the app's
 for it but the journal's reminder after the turn that took it. The mock's
 `plan SESSION WEEK` sets the plan's use it reports.
 
+`tests/tokens_test.py` tests the token log: the mock's
+`tokens READ COMMAND PICTURES COST` turns report real counts by model and a
+running cost, with a Read (its result sent twice, counted once), a
+subagent's search (kept apart), a command's output in two parts and
+pictures. compact_after_turn's compaction is marked on its line, the next
+turn's says it paid for it, and
+`context_check` adds up the chat, the tools since the compaction and RTK's
+day (`tests/fake_rtk.py`, through `PLASMALLM_RTK_COMMAND`). A second window
+reopens the chat with the running total brought back
+(`MOCK_TOKENS_COST_START`): its first turn has only that total, the next its
+own cost again. Both windows switch off the adapter's own idle compaction
+(`MOCK_SESSION_META_LOG` records the `_meta` a chat starts with).
+
 `tests/journal_test.py` tests the project journal: `journal_write` files
 an entry with the tab, chat and time in the day's file, private details
 taken out; `journal_read` (newest, by words, every project's); the 80%
@@ -1480,7 +1514,8 @@ src/                       C++ QML plugin (io.github.plasmallm.backend); Qt only
   git/tests/               its tests (git_test), with real repositories
   agentblast.cpp           blast_radius in the app: the map at each turn's start, the check at its end, the card and "Not a problem", the agent's message and tool
   agentactivity.cpp        what each agent is doing, in one word, for the pixel people
-  agentusage.cpp           the agent's own usage: context_check, week_check, and the warning at 80%
+  agentusage.cpp           the agent's own usage: context_check (with the measured tokens and RTK's day), week_check, and the warning at 80%
+  tokenlog.*               what each turn used: its real counts, cost and tools' results by size, a line a turn in <data>/plasmallm/tokens
   agentjournal.cpp         the project journal in the app: journal_write and journal_read, the reminder, the entry handed back
   agenttoolrules.cpp       the app's tools in groups, and the check that the agent reads only of tools it has
   pixelpeople.*            the agents' pixel people: the pixel_person tool, people.json, Settings' list
@@ -1529,6 +1564,7 @@ tests/history_test.py      headless test of shorter histories for phones: last m
 tests/compact_test.py      headless test of compacting earlier: the setting, compact_after_turn, chat_search, code_map, the header's point
 tests/switch_test.py       headless test of switching the model and effort at a compaction: the card, now, at the next one, keep; on devices (protocol 30)
 tests/usage_test.py        headless test of the agent's own usage: context_check, week_check, the warning at 80% into a turn or with the next message
+tests/tokens_test.py       headless test of the token log: each turn's real counts, cost, compaction and tools by size, context_check's breakdown, RTK's day (fake_rtk.py)
 tests/journal_test.py      headless test of the project journal: journal_write and journal_read, the reminder, the tab's entries back after a compaction and in a new chat
 tests/prompt_cache_test.py headless test of the prompt cache: the pixel person's meter from the transcript, compacting before cold (once, not small, 5-minute or cold chats), the cache and the plan's use in phones' state
 tests/blast_test.py        headless test of blast_radius in the app: after each turn, the card, "Not a problem", the tool, the setting

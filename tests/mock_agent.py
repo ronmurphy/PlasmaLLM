@@ -43,6 +43,7 @@ import copy
 import json
 import os
 import re
+import struct
 import subprocess
 import sys
 import tempfile
@@ -51,6 +52,7 @@ import time
 import urllib.error
 import urllib.request
 import uuid
+import zlib
 from datetime import datetime, timezone
 
 try:
@@ -270,6 +272,23 @@ def claude_usage(used, cost=None, plan=True):
     if cost is not None:
         out["cost"] = {"amount": cost, "currency": "USD"}
     return out
+
+
+# The running cost "tokens" turns report (Claude's: a total since it started).
+# The running cost, as Claude Code keeps it for the whole chat: a reopened
+# chat brings back its total (MOCK_TOKENS_COST_START).
+TOKENS_COST = [float(os.environ.get("MOCK_TOKENS_COST_START", "0"))]
+
+
+def blank_png(width, height):
+    """A grey PNG of that size, base64, as a screenshot tool sends it."""
+    rows = b"".join(b"\x00" + b"\x80" * width for _ in range(height))
+
+    def part(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xffffffff)
+    png = (b"\x89PNG\r\n\x1a\n" + part(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0))
+           + part(b"IDAT", zlib.compress(rows)) + part(b"IEND", b""))
+    return base64.b64encode(png).decode()
 
 
 def compaction(sid, cid, trigger, pre, post):
@@ -549,6 +568,62 @@ def run_prompt(msg):
         chunk(sid, "agent_message_chunk", f"The context is at {used} tokens.")
         update(sid, claude_usage(used, cost=1.25, plan=False), record=False)
         return finish(sid, session, "end_turn")
+    # "tokens READ COMMAND PICTURES COST" (TASKLIST item 65): a turn as
+    # Claude's adapter reports it, for the app's token log: a Read whose
+    # result comes as rawOutput (and as content, the same text: counted
+    # once) and a subagent's search with it, a command whose output comes
+    # as terminal output (all, then a delta), PICTURES screenshots of 1500x1000 (2000 tokens each), the
+    # running cost grown by COST, and the result's real counts by model.
+    if text.startswith("tokens "):
+        read, command, pictures = (int(n) for n in text.split()[1:4])
+        TOKENS_COST[0] += float(text.split()[4])
+        if read:
+            meta = {"claudeCode": {"toolName": "Read"}}
+            update(sid, {"sessionUpdate": "tool_call", "toolCallId": t(1), "title": "Read notes.md", "kind": "read",
+                         "status": "pending", "_meta": meta, "rawInput": {"file_path": os.path.join(cwd, "notes.md")}})
+            update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": t(1), "status": "completed", "_meta": meta,
+                         "rawOutput": "r" * read,
+                         "content": [{"type": "content", "content": {"type": "text", "text": "r" * read}}]})
+            # A subagent's search: in its own context, not the chat's.
+            meta = {"claudeCode": {"toolName": "Grep", "parentToolUseId": "toolu_parent"}}
+            update(sid, {"sessionUpdate": "tool_call", "toolCallId": t(9), "title": "grep", "kind": "search",
+                         "status": "pending", "_meta": meta, "rawInput": {"pattern": "x"}})
+            update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": t(9), "status": "completed", "_meta": meta,
+                         "rawOutput": "g" * 300})
+        if command:
+            meta = {"claudeCode": {"toolName": "Bash"}}
+            half = command // 2
+            update(sid, {"sessionUpdate": "tool_call", "toolCallId": t(2), "title": "make", "kind": "execute",
+                         "status": "in_progress", "_meta": meta, "rawInput": {"command": "make"}})
+            update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": t(2),
+                         "_meta": {"terminal_output": {"terminal_id": t(2), "data": "c" * half}}})
+            update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": t(2),
+                         "_meta": {"terminal_output_delta": {"terminal_id": t(2), "data": "c" * (command - half)}}})
+            update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": t(2), "status": "completed", "_meta": meta})
+        for n in range(pictures):
+            meta = {"claudeCode": {"toolName": "mcp__plasmallm__screenshot"}}
+            update(sid, {"sessionUpdate": "tool_call", "toolCallId": t(3 + n), "title": "screenshot", "kind": "other",
+                         "status": "pending", "_meta": meta, "rawInput": {}})
+            update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": t(3 + n), "status": "completed", "_meta": meta,
+                         "rawOutput": [{"type": "image", "source": {"type": "base64", "media_type": "image/png",
+                                                                    "data": blank_png(1500, 1000)}}]})
+        session["used"] = 50000
+        update(sid, claude_usage(50000, cost=TOKENS_COST[0], plan=False), record=False)
+        chunk(sid, "agent_message_chunk", "Counted.")
+        main = {"inputTokens": 10, "outputTokens": 500, "cachedReadTokens": 20000, "cachedWriteTokens": 3000}
+        helper = {"inputTokens": 40, "outputTokens": 8, "cachedReadTokens": 0, "cachedWriteTokens": 0}
+        result = finish(sid, session, "end_turn")
+        result["usage"] = dict(main, totalTokens=sum(main.values()))
+
+        # As claude-agent-acp shapes `_meta.quota` (like codex-acp's): cache
+        # reads are cachedInputTokens there.
+        def quota(counts):
+            return {"totalTokens": sum(counts.values()), "inputTokens": counts["inputTokens"],
+                    "cachedInputTokens": counts["cachedReadTokens"], "cachedWriteTokens": counts["cachedWriteTokens"],
+                    "outputTokens": counts["outputTokens"], "reasoningOutputTokens": 0}
+        result["_meta"] = {"quota": {"token_count": quota(main), "model_usage": [
+            {"model": "claude-opus-5-5", "token_count": quota(main)}, {"model": "claude-haiku-4-5", "token_count": quota(helper)}]}}
+        return result
     # "autocompact": Claude compacting by itself in the middle of a turn.
     if text == "autocompact":
         compaction(sid, t(1), "automatic", 367120, 18500)
@@ -1170,6 +1245,14 @@ def take_reminders(params, session):
             session["guide"] = True
 
 
+
+def log_session_meta(method, params):
+    """With MOCK_SESSION_META_LOG: what the client starts or reopens a chat
+    with (its _meta), one JSON line each."""
+    if os.environ.get("MOCK_SESSION_META_LOG"):
+        with open(os.environ["MOCK_SESSION_META_LOG"], "a") as f:
+            f.write(json.dumps({"method": method, "_meta": params.get("_meta")}) + "\n")
+
 def handle(msg):
     global cancelled, current, remote_cancelled
     method = msg.get("method")
@@ -1187,6 +1270,7 @@ def handle(msg):
             **({"_meta": {"steering": {"supported": True}}} if STEERING else {}),
         }})
     elif method == "session/new":
+        log_session_meta(method, params)
         sid = "mock-" + uuid.uuid4().hex[:12]
         current = sid
         mine.add(sid)
@@ -1201,6 +1285,7 @@ def handle(msg):
         send({"jsonrpc": "2.0", "id": mid, "result": {"sessionId": sid, "modes": MODES, "configOptions": session_options[sid]}})
         update(sid, {"sessionUpdate": "available_commands_update", "availableCommands": COMMANDS}, record=False)
     elif method == "session/load":
+        log_session_meta(method, params)
         sid = params.get("sessionId")
         refresh_store()  # it may be a chat another tab's mock saved since this one started
         session = store["sessions"].get(sid)

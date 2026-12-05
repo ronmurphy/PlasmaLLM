@@ -24,6 +24,7 @@
 #include "workplaces.h"
 #include "noteboard.h"
 #include "promptcache.h"
+#include "tokenlog.h"
 
 class AgentTestWindow;
 class McpServer;
@@ -914,6 +915,8 @@ private:
     // when asked to, else starts a new one.
     void createSession();
     void createNewSession();
+    // The `_meta` a chat starts or reopens with (Claude's options).
+    void addSessionMeta(QJsonObject &params) const;
     void loadStoredSession(const QString &sessionId, bool automatic);
     void applySessionSetup(const QJsonObject &result);
     // Sets the options the user picked for this agent in this folder
@@ -1095,7 +1098,8 @@ private:
     // the context_check and week_check tools, and the warning at 80 %.
     bool offersWeekCheck() const;
     QString contextWhere() const;
-    QString contextCheckText() const;
+    // rtkToday: RTK's day in this project (`rtk gain --daily`), when it answered.
+    QString contextCheckText(const QJsonObject &rtkToday = {}) const;
     QString weekCheckText() const;
     void checkUsageWarnings();
     QStringList usageWarnings() const;
@@ -1220,6 +1224,7 @@ private:
     QString m_tabId;
     bool m_onBreak = false;
     std::unique_ptr<DiagnosticLog> m_diagnostics; // while the user has it on
+    TokenLog m_tokenLog; // what each turn used (TASKLIST item 65)
     WorkPlaces m_workPlaces; // where the agent edits and runs its commands, which the code tools follow
     QString m_diagnosticLogPath;
     bool m_agentHeardDiagnosticLog = false; // what the agent was last told: on or off

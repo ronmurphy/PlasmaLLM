@@ -1657,12 +1657,14 @@ void AgentSession::createNewSession()
     if (m_supportsSystemPrompt) {
         params.insert(u"systemPrompt"_s, systemPromptParam());
     }
+    addSessionMeta(params);
     m_peer->sendRequest(
         u"session/new"_s,
         params,
         [this](const QJsonValue &result) {
             const QJsonObject r = result.toObject();
             m_sessionId = r.value(u"sessionId").toString();
+            m_tokenLog.chatOpened(true);
             applySessionSetup(r);
             applySavedOptions(m_sessionId, {}, [this] {
                 sessionBecameReady();
@@ -1680,6 +1682,20 @@ void AgentSession::createNewSession()
             m_queuedPrompt.reset();
             setStatus(Error, u"Could not start a session: %1"_s.arg(describeError(code, message, data)));
         });
+}
+
+void AgentSession::addSessionMeta(QJsonObject &params) const
+{
+    // Claude's adapter (0.115) compacts an idle chat by itself before its
+    // prompt cache expires. Plasma LLM does that already, as its setting says
+    // (compactBeforeCold), with a notice in the chat: with both, a big chat
+    // could be compacted twice in a row. Only the app's runs.
+    if (m_agentId == u"claude-acp"_s) {
+        params.insert(u"_meta"_s,
+                      QJsonObject{{u"claudeCode"_s,
+                                   QJsonObject{{u"options"_s,
+                                                QJsonObject{{u"settings"_s, QJsonObject{{u"idleCompaction"_s, false}}}}}}}});
+    }
 }
 
 void AgentSession::loadStoredSession(const QString &sessionId, bool automatic)
@@ -1709,6 +1725,7 @@ void AgentSession::loadStoredSession(const QString &sessionId, bool automatic)
     if (m_supportsSystemPrompt) {
         params.insert(u"systemPrompt"_s, systemPromptParam());
     }
+    addSessionMeta(params);
     const qint64 started = nowMs();
     m_peer->sendRequest(
         u"session/load"_s,
@@ -1721,6 +1738,7 @@ void AgentSession::loadStoredSession(const QString &sessionId, bool automatic)
             flushNamedImages(); // the replay's last reply
             appendLog(u"Opened chat %1: %2 items in %3 s"_s.arg(sessionId).arg(m_chat->count()).arg((nowMs() - started) / 1000.0, 0, 'f', 1));
             setReplaying(false);
+            m_tokenLog.chatOpened(false);
             applySessionSetup(result.toObject());
             m_chatHasTurn = m_chat->count() > 0;
             if (m_sessionTitle.isEmpty()) {
@@ -2419,6 +2437,7 @@ void AgentSession::beginRemoteTurn(bool fromPerson)
 {
     m_remoteTurn = true;
     m_remoteTurnCancelled = false;
+    m_tokenLog.turnStarted(u"remote"_s);
     m_turnByApp = !fromPerson; // before the status change, which devices hear of
     m_turnByNote = false;
     if (fromPerson) {
@@ -2439,6 +2458,7 @@ void AgentSession::endRemoteTurn(const QString &stopReason)
     if (stopReason == u"cancelled"_s) {
         m_chat->appendNotice(u"info"_s, u"Stopped."_s);
     }
+    m_tokenLog.turnEnded(effectiveCwd(), m_sessionId, m_agentId, stopReason, m_contextUsed, {});
     setStatus(Ready);
     flushNamedImages(); // a reply's pictures before its turn ends, for devices
     Q_EMIT turnFinished(stopReason);
@@ -2608,6 +2628,17 @@ void AgentSession::dispatchPrompt(const QJsonArray &blocks, bool byApp, bool qui
              withTabsMark(QJsonObject{{u"sessionUpdate"_s, u"user_message_chunk"_s}, {u"content"_s, block}, {u"messageId"_s, messageId}})}});
     }
     Q_EMIT promptSent(relayed, messageId);
+    // One of the agent's slash commands, by its name only: its arguments may
+    // be the user's words.
+    static const QRegularExpression slashCommand(u"^/([A-Za-z][\\w:-]*)(?:\\s|$)"_s);
+    const QString commandName = first.value(u"type").toString() == u"text"_s
+        ? slashCommand.match(first.value(u"text").toString().trimmed()).captured(1) : QString();
+    const bool isCommand = !commandName.isEmpty()
+        && std::any_of(m_availableCommands.cbegin(), m_availableCommands.cend(), [&commandName](const QVariant &command) {
+               return command.toMap().value(u"name"_s).toString() == commandName;
+           });
+    m_tokenLog.turnStarted(m_compacting ? u"compaction"_s : m_turnByNote ? u"note"_s : byApp ? u"app"_s : u"person"_s,
+                           isCommand ? u"/"_s + commandName : QString());
     m_peer->sendRequest(
         u"session/prompt"_s,
         QJsonObject{{u"sessionId"_s, sessionId}, {u"prompt"_s, sent}},
@@ -2631,6 +2662,7 @@ void AgentSession::dispatchPrompt(const QJsonArray &blocks, bool byApp, bool qui
                 m_chat->appendNotice(u"info"_s, u"Stopped."_s);
             }
             finishRemoteControlCommand(true);
+            m_tokenLog.turnEnded(effectiveCwd(), sessionId, m_agentId, stopReason, m_contextUsed, result.toObject());
             setStatus(Ready);
             flushNamedImages(); // a reply's pictures before its turn ends, for devices
             Q_EMIT turnFinished(stopReason);
@@ -2653,6 +2685,7 @@ void AgentSession::dispatchPrompt(const QJsonArray &blocks, bool byApp, bool qui
                 return;
             }
             m_chat->appendNotice(u"error"_s, describeError(code, message, data));
+            m_tokenLog.turnEnded(effectiveCwd(), sessionId, m_agentId, u"error"_s, m_contextUsed, {});
             setStatus(Ready);
             flushNamedImages(); // a reply's pictures before its turn ends, for devices
             Q_EMIT turnFinished(u"error"_s);
@@ -3333,6 +3366,9 @@ void AgentSession::handleSessionUpdate(const QJsonObject &params)
             PlanUsage::instance()->update(rateLimit);
         }
         const QJsonObject cost = update.value(u"cost").toObject();
+        if (!cost.isEmpty() && !m_replaying) {
+            m_tokenLog.costReported(cost.value(u"amount").toDouble());
+        }
         if (!cost.isEmpty()) {
             const QString currency = cost.value(u"currency").toString();
             const QString amount = QString::number(cost.value(u"amount").toDouble(), 'f', 2);
@@ -3501,6 +3537,7 @@ void AgentSession::applyToolCall(const QJsonObject &update, bool isNew)
     processTerminalMeta(update.value(u"_meta").toObject());
     if (!m_replaying) {
         trackTool(update, isNew);
+        m_tokenLog.toolUpdate(update);
     }
 
     QVariantMap patch;
@@ -4676,8 +4713,10 @@ void AgentSession::updateAgentTools()
         {u"title"_s, u"How full this chat is"_s},
         {u"description"_s,
          u"How full this chat's context is (tokens used, as of your last step), and how far it is from where it gets "
-         "compacted: Plasma LLM's point (the user's setting), the agent's own, or the model's window. Plasma LLM also tells "
-         "you by itself at 80%, so you can write down where you are with journal_write before a compaction."_s},
+         "compacted: Plasma LLM's point (the user's setting), the agent's own, or the model's window. Then what used the "
+         "tokens: this chat's measured counts and cost, which tools' results filled it since the last compaction, and RTK's "
+         "savings today. Plasma LLM also tells you by itself at 80%, so you can write down where you are with journal_write "
+         "before a compaction."_s},
         {u"inputSchema"_s, noArguments},
         {u"annotations"_s, readOnly},
     });
