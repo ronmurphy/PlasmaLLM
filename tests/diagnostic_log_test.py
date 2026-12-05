@@ -194,7 +194,8 @@ def main():
         check(not any("say bye" in p for p in said), "first: nothing after it was switched off", said)
         summary = open(logs[0][:-len(".jsonl")] + ".md").read()
         for want, what in [("# Diagnostic log: alpha", "its project"),
-                           ("Plasma LLM (0.1.0, build ", "the build that wrote it"),
+                           ("Plasma LLM (%s, build " % re.search(r'#define PLASMALLM_VERSION "([^"]*)"', open(os.path.join(
+                               ROOT, "build", "generated", "plasmallm-build.h")).read()).group(1), "the build that wrote it"),
                            ("2 turns, started by: person 2", "the turns"),
                            ("| read | 1 | 0 |", "the agent's read"),
                            ("| edit | 1 | 0 |", "its edit"),

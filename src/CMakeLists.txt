@@ -65,7 +65,6 @@ qt_add_resources(plasmallmbackend "people" PREFIX "/plasmallm" FILES people/spri
 qt_add_resources(plasmallmbackend "agents" PREFIX "/plasmallm" FILES agents/registry.json)
 
 target_compile_definitions(plasmallmbackend PRIVATE
-    PLASMALLM_VERSION="${PROJECT_VERSION}"
     # Where plasmallm-mcp-bridge is installed (bridge/), for an installed copy.
     PLASMALLM_BIN_DIR="${KDE_INSTALL_FULL_BINDIR}"
 )

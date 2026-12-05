@@ -19,6 +19,9 @@ QString describe(int companionProtocol);
 // c1cfde0", "b111+ c1cfde0" when built from uncommitted changes, "dev"
 // without git.
 QString buildNumber();
-// "0.1.0, build b111 c1cfde0".
+// "0.2.111": project()'s major.minor and the commit count, so each commit
+// raises it; project()'s own version without git (cmake/BuildNumber.cmake).
+QString version();
+// "0.2.111, build b111 c1cfde0".
 QString versionText();
 }

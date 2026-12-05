@@ -934,7 +934,11 @@ files included) and `dev` without git: the commit count, so every build of
 the same code gets the same number, though it rises only along one line of
 history. `cmake/BuildNumber.cmake` makes it on every build into
 `build/generated/plasmallm-build.h`, rewritten only when it changes, never
-into the source tree (as a large Godot project does it, TASKLIST item 54). It shows
+into the source tree (as a large Godot project does it, TASKLIST item 54).
+The version comes with it: `project()`'s major and minor version in
+`CMakeLists.txt` and the same commit count, so `0.2.111` goes with
+`b111`, and each commit raises it (`project()`'s own `0.2.0` without git).
+Raise the minor version by hand for a bigger step. Both show
 under Settings' pages, in `plasmallm-preview --version`, `app_status`, the
 message after `restart_app` and a diagnostic log's summary. The QML is read
 from the source folder at start, so the number describes the C++;
@@ -1407,7 +1411,7 @@ tests/settings_test.py     headless test of Settings in areas: the three places 
 tests/tools_test.py        headless test of the safeguards on the app's own tools: groups, and naming only tools offered
 tests/lsp_tools_test.py    headless test of go_to_definition, find_references and find_implementations, with a stand-in language server
 tests/diagnostic_log_test.py headless test of a chat's diagnostic log: the files, the summary, the agent told, a restart
-tests/build_number_test.py the build number: the script on throwaway repositories (bN, bN+, dev, not rewritten), and --version
+tests/build_number_test.py the build number and version: the script on throwaway repositories (bN, bN+, dev, 0.2.N, not rewritten), and --version
 tests/worktrees_test.py    headless test of the code tools following the agent into a git worktree: the note, the argument, blast_radius
 tests/agents_test.py       headless test of tabs with other agents, from a phone: the list, a new tab, show and close, a restart
 tests/welcome_test.py      headless test of the tour for an agent new to a project: once per agent and folder, the setting

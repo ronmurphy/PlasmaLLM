@@ -49,7 +49,7 @@ int main(int argc, char **argv)
     app.setOrganizationName(u"plasmallm"_s);
     app.setApplicationName(u"plasmallm-preview"_s);
     app.setApplicationDisplayName(u"Plasma LLM"_s);
-    // "0.1.0, build b111 c1cfde0" (TASKLIST item 54), for --version.
+    // "0.2.111, build b111 c1cfde0" (TASKLIST item 54), for --version.
     app.setApplicationVersion(u"%1, build %2"_s.arg(QStringLiteral(PLASMALLM_VERSION), QStringLiteral(PLASMALLM_BUILD)));
     // Lets the taskbar show the launcher's name and icon (scripts/add-launcher.sh).
     if (!QStandardPaths::locate(QStandardPaths::ApplicationsLocation, u"plasmallm-preview.desktop"_s).isEmpty()) {

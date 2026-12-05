@@ -1051,7 +1051,7 @@ Window {
                         objectName: "buildNumber"
                         Layout.fillWidth: true
                         Layout.leftMargin: Kirigami.Units.largeSpacing
-                        // "Plasma LLM 0.1.0" over "build b111 c1cfde0".
+                        // "Plasma LLM 0.2.111" over "build b111 c1cfde0".
                         text: i18n("Plasma LLM %1", previewVersion.replace(", build ", "\nbuild "))
                         font: Kirigami.Theme.smallFont
                         opacity: 0.6

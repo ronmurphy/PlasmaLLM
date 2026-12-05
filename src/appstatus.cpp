@@ -114,9 +114,14 @@ QString buildNumber()
     return QStringLiteral(PLASMALLM_BUILD);
 }
 
+QString version()
+{
+    return QStringLiteral(PLASMALLM_VERSION);
+}
+
 QString versionText()
 {
-    return u"%1, build %2"_s.arg(QStringLiteral(PLASMALLM_VERSION), buildNumber());
+    return u"%1, build %2"_s.arg(version(), buildNumber());
 }
 
 QString describe(int companionProtocol)

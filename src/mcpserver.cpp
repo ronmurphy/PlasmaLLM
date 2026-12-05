@@ -1,4 +1,5 @@
 #include "mcpserver.h"
+#include "appstatus.h"
 
 #include <QJsonDocument>
 #include <QRandomGenerator>
@@ -233,7 +234,7 @@ void McpServer::handleMessage(QTcpSocket *socket, const QJsonObject &message, QO
         QJsonObject result{
             {u"protocolVersion"_s, SupportedProtocolVersions.contains(requested) ? requested : DefaultProtocolVersion},
             {u"capabilities"_s, QJsonObject{{u"tools"_s, QJsonObject{{u"listChanged"_s, false}}}}},
-            {u"serverInfo"_s, QJsonObject{{u"name"_s, m_name}, {u"title"_s, m_title}, {u"version"_s, QStringLiteral(PLASMALLM_VERSION)}}},
+            {u"serverInfo"_s, QJsonObject{{u"name"_s, m_name}, {u"title"_s, m_title}, {u"version"_s, AppStatus::version()}}},
         };
         if (!m_instructions.isEmpty()) {
             result.insert(u"instructions"_s, m_instructions);

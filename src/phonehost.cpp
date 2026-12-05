@@ -1,4 +1,5 @@
 #include "phonehost.h"
+#include "appstatus.h"
 #include "noteboard.h"
 #include "pixelpeople.h"
 #include "planusage.h"
@@ -1061,7 +1062,7 @@ QJsonObject PhoneHost::initializeResult(const Client &client) const
     // Version 25: its own state, whose tabId is the front tab, which it
     // follows until it opens a chat.
     QJsonObject plasma = stateJson(client);
-    plasma.insert(u"version"_s, QStringLiteral(PLASMALLM_VERSION));
+    plasma.insert(u"version"_s, AppStatus::version());
     plasma.insert(u"protocol"_s, CompanionProtocolVersion);
     meta.insert(u"plasmallm"_s, plasma);
     result.insert(u"_meta"_s, meta);

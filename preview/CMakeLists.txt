@@ -11,7 +11,6 @@ target_compile_definitions(plasmallm-preview PRIVATE
     PLASMALLM_PACKAGE_UI_DIR="${CMAKE_SOURCE_DIR}/package/contents/ui"
     PLASMALLM_PREVIEW_QML="${CMAKE_CURRENT_SOURCE_DIR}/Preview.qml"
     PLASMALLM_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
-    PLASMALLM_VERSION="${PROJECT_VERSION}"
 )
 
 target_link_libraries(plasmallm-preview PRIVATE

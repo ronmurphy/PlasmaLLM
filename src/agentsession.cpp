@@ -1272,7 +1272,7 @@ void AgentSession::initialize()
     const QJsonObject params{
         {u"protocolVersion"_s, ProtocolVersion},
         {u"clientCapabilities"_s, capabilities},
-        {u"clientInfo"_s, QJsonObject{{u"name"_s, u"plasmallm"_s}, {u"title"_s, u"Plasma LLM"_s}, {u"version"_s, QStringLiteral(PLASMALLM_VERSION)}}},
+        {u"clientInfo"_s, QJsonObject{{u"name"_s, u"plasmallm"_s}, {u"title"_s, u"Plasma LLM"_s}, {u"version"_s, AppStatus::version()}}},
     };
 
     m_peer->sendRequest(

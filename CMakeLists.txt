@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 
-project(plasmallm VERSION 0.1.0 LANGUAGES CXX)
+project(plasmallm VERSION 0.2.0 LANGUAGES CXX)
 
 # build/compile_commands.json, which clangd reads to answer the agents'
 # go_to_definition and find_references on C++ (docs/lsp-tools.md).
@@ -22,11 +22,13 @@ find_package(Qt6 ${QT_MIN_VERSION} REQUIRED COMPONENTS Core Gui Network Qml Quic
 find_package(KF6I18n ${KF_MIN_VERSION} REQUIRED)
 
 # The build number (TASKLIST item 54): "b<commits> <hash>", "+" when built
-# from uncommitted changes. Made on every build into the build folder, and
+# from uncommitted changes; and the version, project()'s major.minor and the
+# commit count (0.2.15), so each commit raises it. Made on every build into the build folder, and
 # rewritten only when it changes (cmake/BuildNumber.cmake).
 set(PLASMALLM_GENERATED_DIR "${CMAKE_BINARY_DIR}/generated")
 add_custom_target(plasmallm-build-number ALL
     COMMAND ${CMAKE_COMMAND} -DSOURCE_DIR=${CMAKE_SOURCE_DIR} -DOUTPUT=${PLASMALLM_GENERATED_DIR}/plasmallm-build.h
+            -DVERSION_BASE=${PROJECT_VERSION_MAJOR}.${PROJECT_VERSION_MINOR} -DVERSION_FALLBACK=${PROJECT_VERSION}
             -P ${CMAKE_SOURCE_DIR}/cmake/BuildNumber.cmake
     BYPRODUCTS ${PLASMALLM_GENERATED_DIR}/plasmallm-build.h
     VERBATIM
