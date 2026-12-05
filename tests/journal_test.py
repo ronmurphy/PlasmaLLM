@@ -1,0 +1,437 @@
+#!/usr/bin/env python3
+"""Headless test of the project journal (TASKLIST item 59, stage 2;
+src/journal.cpp, src/agentjournal.cpp): journal_write files the agent's
+"where I am" in ~/.local/share/plasmallm/journal/<project>-<hash>/<day>.md
+with the tab, chat and time, private details taken out (git's user.name
+too, the global one and the repository's own, whole and word by word, an
+everyday word only as a name); journal_read reads
+it back (newest, by words, every project's); the 80% warning asks for an
+entry with journal_write, not a file of the agent's own; a turn that ends
+without one gets one reminder, not two, and before the app's own compaction;
+an entry written clears it; after a compaction the chat gets its last entry
+back, into the running turn when Claude compacted by itself; a new chat in
+a worktree of the project (sharing its journal, keyed by the first commit,
+so a renamed one carries on) starts with the journal's newest entry, though
+no transcript is there; an agent toured before the journal existed is told
+of it once; a message typed during the turn goes before the reminder; and a
+journal begun before a repository's first commit carries on after it.
+
+    python3 tests/journal_test.py            (after building)
+
+The window runs offscreen with the mock agent ("tool journal_write {...}",
+"context N", MOCK_COMPACT); a phone, as in phone_test.py, drives the chat.
+JOURNAL_TEST_PORT picks the port (default 18786).
+"""
+
+import glob
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import phone_test as pt  # noqa: E402
+from phone_test import OWN_PHONE, Phone, check, wait_for_log  # noqa: E402
+
+pt.PORT = PORT = int(os.environ.get("JOURNAL_TEST_PORT", "18786"))
+MOCK = f"{sys.executable} {os.path.join(pt.ROOT, 'tests', 'mock_agent.py')}"
+REMINDED = "You haven't written where you are with journal_write"
+BACK = "your last entries in this project's journal"
+STEERED_BACK = "[From Plasma LLM] Your last entries in this project's journal"
+NEWS = "new since your tour of Plasma LLM, journal_write"
+USER = "quillon"  # the computer's user name, as the app is told
+GIT_NAME = "Perrin Ashby McMoltrane"  # git's user.name in the test's own home: made up
+LOCAL_NAME = "Rose Halvorsk"  # alpha's own user.name, made up, with an everyday word in it
+NEWEST = "The newest entry from another tab"
+
+
+def init_params():
+    return {"protocolVersion": 1, "clientCapabilities": {}, "clientInfo": {"name": "journal-test", "version": "1"},
+            "_meta": {"plasmallm": {"protocol": 22}}}
+
+
+def start_app(stage, name, cwd, welcome=False, steering=True):
+    config = os.path.join(stage, name + ".conf")
+    with open(config, "w") as f:
+        f.write(f"[%General]\nphoneAccess=true\nphonePort={PORT}\nautoStart=true\nshowAnimations=false\nresumeLastChat=false\n"
+                f"notifyOnPermission=false\nnotifyOnFinish=false\nsidePanelVisible=false\nwelcomeAgents={str(welcome).lower()}\n")
+    env = dict(os.environ, HOME=stage, XDG_DATA_HOME=os.path.join(stage, "data"), XDG_CONFIG_HOME=os.path.join(stage, "config"),
+               XDG_CACHE_HOME=os.path.join(stage, "cache"), MOCK_ACP_STORE=os.path.join(stage, "store.json"),
+               CLAUDE_CONFIG_DIR=os.path.join(stage, "claude"), MOCK_COMPACT="claude",
+               MOCK_COMPACT_FILE=os.path.join(stage, "compacts.txt"),
+               PLASMALLM_TMUX_COMMAND=f"{sys.executable} {os.path.join(pt.ROOT, 'tests', 'fake_tmux.py')}",
+               PLASMALLM_TAILSCALE_COMMAND=f"{sys.executable} {os.path.join(pt.ROOT, 'tests', 'fake_tailscale.py')}",
+               QT_QPA_PLATFORM="offscreen", QT_FORCE_STDERR_LOGGING="1", USER=USER, MOCK_NO_STEERING="" if steering else cwd)
+    env.pop("CLAUDE_CODE_AUTO_COMPACT_WINDOW", None)
+    log = os.path.join(stage, name + ".log")
+    app = subprocess.Popen([pt.PREVIEW, "--config", config, "--verbose", "--command", MOCK, "--cwd", cwd],
+                           env=env, stdout=open(log, "w"), stderr=subprocess.STDOUT)
+    return app, log
+
+
+def stop_app(app):
+    app.terminate()
+    try:
+        app.wait(15)
+    except subprocess.TimeoutExpired:
+        app.kill()
+
+
+def compacts(stage):
+    try:
+        with open(os.path.join(stage, "compacts.txt")) as f:
+            return [json.loads(line) for line in f if line.strip()]
+    except FileNotFoundError:
+        return []
+
+
+def read_more(phone, seconds):
+    try:
+        phone.wait(lambda m: False, seconds)
+    except TimeoutError:
+        pass
+
+
+def turns(phone, sid):
+    return [m["params"] for m in phone.inbox if m.get("method") == "_plasmallm/turn" and m["params"].get("sessionId") == sid]
+
+
+def settled(phone, sid):
+    """Every turn started has ended."""
+    seq = turns(phone, sid)
+    return sum(p["state"] == "started" for p in seq) <= sum(p["state"] == "ended" for p in seq)
+
+
+def prompt(phone, sid, text, then=None):
+    """Sends a prompt, waits for its turn, then for the app's turns after it
+    (a reminder, a compaction), until 1.5 s pass with nothing running.
+    `then`: a message sent while the first one's turn runs (as DroidACP
+    does, which keeps it for the turn's end when the agent can't take it)."""
+    phone.inbox.clear()
+    asked = phone.send_request("session/prompt", {"sessionId": sid, "prompt": [{"type": "text", "text": text}]})
+    if then is not None:
+        time.sleep(0.5)
+        during = phone.send_request("_session/steering", {"sessionId": sid, "prompt": [{"type": "text", "text": then}]})
+        outcome = phone.answer(during, "_session/steering").get("outcome")
+        check(outcome == "waiting", "the message during the turn waits for its end", outcome)
+    result = phone.answer(asked, "session/prompt")
+    quiet_since, deadline = time.time(), time.time() + 30
+    while time.time() - quiet_since < 1.5:
+        if time.time() > deadline:
+            raise TimeoutError("the app's turns never ended")
+        seen = len(phone.inbox)
+        read_more(phone, 0.3)
+        if len(phone.inbox) != seen or not settled(phone, sid):
+            quiet_since = time.time()
+    return result
+
+
+def answer(phone, tool):
+    """This turn's answer from the tool (the mock repeats it as its reply)."""
+    said = phone.texts("agent_message_chunk")
+    return said.split(f"`{tool}` said: ", 1)[-1].rsplit("\nDone.", 1)[0].strip() if f"`{tool}` said: " in said else ""
+
+
+def session(stage, sid):
+    with open(os.path.join(stage, "store.json")) as f:
+        return json.load(f)["sessions"].get(sid, {})
+
+
+def user_texts(stage, sid):
+    """Every text the agent got as the user's, its reminder blocks included, oldest first."""
+    return [u["content"].get("text", "") for u in session(stage, sid).get("updates", [])
+            if u.get("sessionUpdate") == "user_message_chunk"]
+
+
+def reminders(stage, sid):
+    return [t for t in user_texts(stage, sid) if REMINDED in t]
+
+
+def transcript(log):
+    with open(log, errors="replace") as f:
+        text = f.read()
+    return text[text.rfind("transcript:"):]
+
+
+def journal_files(stage):
+    return sorted(glob.glob(os.path.join(stage, "data", "plasmallm", "journal", "*", "*.md")))
+
+
+def git(*args, cwd):
+    subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid", *args], cwd=cwd, check=True,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def first_commit(folder):
+    return subprocess.run(["git", "rev-list", "--max-parents=0", "HEAD"], cwd=folder, check=True, capture_output=True,
+                          text=True).stdout.split()[-1][:8]
+
+
+def chats_json(stage):
+    return os.path.join(stage, "data", "plasmallm", "chats.json")
+
+
+def first_run(stage, alpha, log):
+    wait_for_log(log, "phone access: Listening on laptop:%d" % PORT)
+    phone = Phone(OWN_PHONE, "phone")
+    sid = phone.request("initialize", init_params())["_meta"]["plasmallm"]["sessionId"]
+
+    print("journal_write files an entry")
+    text = (f"Done: the journal's store. Next: its tests. Mail test.person@example.com, key sk-abcdefghijklmnopqrstuv, "
+            f"notes in {stage}/notes.txt, on {USER.capitalize()}'s laptop, not the quillons'. {GIT_NAME} wrote it; "
+            f"ask PERRIN, ashby or Moltrane (perrin-ashby), not Ashbyton or Mc. {LOCAL_NAME} checked; ask Rose or halvorsk "
+            f"about a rose by the white door.\n## 09:00 · not a heading of the app's")
+    prompt(phone, sid, "tool journal_write " + json.dumps({"text": text}))
+    said = answer(phone, "journal_write")
+    check(said.startswith("Written in alpha's journal (") and "hands it back to this chat after a compaction" in said,
+          "it answers where the entry went, and what happens to it", said)
+    check("Private details were taken out" in said, "and that private details were taken out", said)
+    files = journal_files(stage)
+    check(len(files) == 1 and re.search(r"/journal/alpha-" + first_commit(alpha) + r"/\d{4}-\d\d-\d\d\.md$", files[0]),
+          "one file: the day's, in the project's journal folder (its name, its first commit)", files)
+    written = open(files[0]).read() if files else ""
+    check(written.startswith("# alpha's journal, "), "the day's file starts with its title", written[:80])
+    check(re.search(r"^## \d\d:\d\d · tab alpha · .+ · chat " + re.escape(sid) + "$", written, re.M),
+          "the entry's heading: the time, the tab, the agent and the chat", written)
+    check("(an email address)" in written and "(a key)" in written and "~/notes.txt" in written
+          and "test.person@" not in written and "sk-abc" not in written and stage not in written,
+          "the email, the key and the home folder's path are taken out", written)
+    check("on (the user)'s laptop, not the quillons'." in written and "Quillon's" not in written,
+          "and the computer's user name, as a whole word in any case", written)
+    check("(the user) wrote it; ask (the user), (the user) or (the user) ((the user)-(the user)), not Ashbyton or Mc." in written
+          and not re.search("perrin|moltrane", written, re.I),
+          "and git's user.name: the whole name, and each word of 3 letters or more (McMoltrane's too)", written)
+    check("(the user) checked; ask (the user) or (the user) about a rose by the white door." in written,
+          "and the repository's own user.name; a name that's an everyday word only when written as a name", written)
+    check("\n### 09:00 · not a heading" in written, "a line shaped like the app's heading is kept from splitting the entry", written)
+
+    print("journal_read reads it back")
+    prompt(phone, sid, "tool journal_read {}")
+    said = answer(phone, "journal_read")
+    check(said.startswith("The newest 1 of 1 entries in alpha's journal") and "Done: the journal's store." in said
+          and "### 09:00 · not a heading" in said, "the newest entries, whole", said[:400])
+    prompt(phone, sid, 'tool journal_read {"text": "STORE next"}')
+    check(answer(phone, "journal_read").startswith("1 of 1 entries in alpha's journal match"), "by words, any case",
+          answer(phone, "journal_read")[:200])
+    prompt(phone, sid, 'tool journal_read {"text": "zebra"}')
+    check(answer(phone, "journal_read").startswith('No entry in alpha\'s journal has every word of "zebra"'), "and says when none has them",
+          answer(phone, "journal_read"))
+    prompt(phone, sid, 'tool journal_read {"projects": "all"}')
+    said = answer(phone, "journal_read")
+    check("every project's journal" in said and " · alpha · tab alpha" in said, "every project's journal, each entry with its project",
+          said[:400])
+
+    print("The warning asks for an entry, then one reminder")
+    prompt(phone, sid, "context 210000")
+    check(reminders(stage, sid) == [], "past 80%: no reminder before the warning has gone")
+    prompt(phone, sid, "context 211000")
+    warned = [t for t in user_texts(stage, sid) if t.startswith("<system-reminder>") and "This chat's context is at about" in t]
+    check(len(warned) == 1 and "with journal_write" in warned[0] and "not in a file of your own" in warned[0]
+          and "hands it back to you after the compaction" in warned[0],
+          "the warning, with the next message, asks for journal_write, not a file", warned)
+    sent = reminders(stage, sid)
+    check(len(sent) == 1 and sent[0].startswith("[From Plasma LLM] ") and "a notes file or the to-do list isn't read back" in sent[0]
+          and "not the user's message or approval" in sent[0], "the turn ended without an entry: one reminder, a turn of the app's", sent)
+    prompt(phone, sid, "context 212000")
+    check(len(reminders(stage, sid)) == 1, "the next turn without one: no second reminder")
+    prompt(phone, sid, "context 300000")
+    check(len(compacts(stage)) == 1 and len(reminders(stage, sid)) == 1, "past the point: compacted, with no reminder again",
+          (compacts(stage), len(reminders(stage, sid))))
+
+    print("After the compaction, the chat's last entry comes back")
+    prompt(phone, sid, "tool journal_read {\"limit\": 1}")
+    back = [t for t in user_texts(stage, sid) if BACK in t]
+    check(len(back) == 1 and "Done: the journal's store." in back[0] and back[0].startswith("<system-reminder>"),
+          "with the next message, as a reminder block", back)
+    check("Gave the agent back its journal entry of " in transcript(log), "the chat says so", transcript(log)[-600:])
+    prompt(phone, sid, "context 120000")
+    check(len([t for t in user_texts(stage, sid) if BACK in t]) == 1, "once")
+
+    print("The reminder comes before the app's own compaction")
+    prompt(phone, sid, "context 210000")
+    phone.inbox.clear()
+    prompt(phone, sid, "context 300000")
+    check(len(reminders(stage, sid)) == 2 and len(compacts(stage)) == 2, "a new warning, no entry: reminded, then compacted",
+          (len(reminders(stage, sid)), compacts(stage)))
+    shown = transcript(log)
+    check(shown.rfind(REMINDED) < shown.rfind("Compacting the chat"), "in the chat too: the reminder, then the compaction",
+          shown[-1200:])
+
+    print("An entry written clears it")
+    prompt(phone, sid, "context 210000")
+    prompt(phone, sid, "tool journal_write " + json.dumps({"text": "Second entry: the reminder works. Next: the panel."}))
+    check(len(reminders(stage, sid)) == 2, "the warning's turn wrote one: no reminder")
+    entries = re.findall(r"^## ", open(journal_files(stage)[0]).read(), re.M)
+    check(len(entries) == 2, "the day's file has both entries", entries)
+
+    print("Refusals")
+    prompt(phone, sid, "tool journal_write " + json.dumps({"text": "x" * 4100}))
+    check(answer(phone, "journal_write").startswith("That's 4100 characters: keep an entry under 4000"), "a long entry",
+          answer(phone, "journal_write")[:120])
+    prompt(phone, sid, 'tool journal_write {"text": "  "}')
+    check(answer(phone, "journal_write").startswith("Give the entry's text"), "an empty one", answer(phone, "journal_write"))
+
+    print("Claude compacting by itself mid-turn: the entry goes into that turn")
+    given_back = len([t for t in user_texts(stage, sid) if BACK in t])
+    prompt(phone, sid, "busy 2\nautocompact")
+    steered = [t for t in user_texts(stage, sid) if t.startswith(STEERED_BACK)]
+    check(len(steered) == 1 and "Second entry: the reminder works." in steered[0] and "not the user's message" in steered[0],
+          "its newest entry, steered in while the turn runs", steered)
+    check("Steered: " + STEERED_BACK in phone.texts("agent_message_chunk"), "the agent got it in that turn",
+          phone.texts("agent_message_chunk")[-300:])
+    check("after it compacted the chat." in transcript(log), "the chat says so", transcript(log)[-600:])
+    prompt(phone, sid, "context 1000")
+    check(len([t for t in user_texts(stage, sid) if BACK in t]) == given_back, "and not again with the next message",
+          [t[:80] for t in user_texts(stage, sid) if BACK in t])
+
+    print("This tab's last 3 entries come back, oldest first")
+    prompt(phone, sid, "tool journal_write " + json.dumps({"text": "Third entry: the cache badge."}))
+    prompt(phone, sid, "tool journal_write " + json.dumps({"text": "Fourth entry: the cold timer."}))
+    prompt(phone, sid, "context 300000")
+    prompt(phone, sid, "context 1000")
+    back = [t for t in user_texts(stage, sid) if BACK in t]
+    last = back[-1] if back else ""
+    check(0 <= last.find("Second entry") < last.find("Third entry") < last.find("Fourth entry")
+          and "Done: the journal's store." not in last and last.count("(this chat)") == 3,
+          "the newest 3 of its 4, each marked as this chat's", last)
+    check("Gave the agent back its last 3 journal entries (the newest from " in transcript(log), "the chat says so",
+          transcript(log)[-600:])
+    return sid
+
+
+def worktree_run(stage, tree, log):
+    wait_for_log(log, "phone access: Listening on laptop:%d" % PORT)
+    phone = Phone(OWN_PHONE, "phone")
+    sid = phone.request("initialize", init_params())["_meta"]["plasmallm"]["sessionId"]
+
+    print("A new chat in a worktree starts with the journal's newest entry")
+    prompt(phone, sid, "context 1000")
+    newest = [t for t in user_texts(stage, sid) if NEWEST in t]
+    check(len(newest) == 1 and "Fourth entry: the cold timer." in newest[0] and ", tab alpha · " in newest[0]
+          and "Done: the journal's store." not in newest[0], "the newest entry, from the main folder's tab (no transcript here)",
+          newest)
+    check("journal_read its journal" in (newest[0] if newest else ""), "and how to read the rest", newest)
+    check("Told the agent the journal's newest entry" in transcript(log), "the chat says so", transcript(log)[-600:])
+
+    print("An agent toured before the journal existed is told of it, once")
+    news = [t for t in user_texts(stage, sid) if NEWS in t]
+    check(len(news) == 1 and news[0].startswith("<system-reminder>") and "not a notes file of your own" in news[0],
+          "with the first message, a reminder block", news)
+    with open(chats_json(stage)) as f:
+        told = json.load(f)["folders"].get(tree, {})
+    check(told.get("journalTold:claude-acp") == time.strftime("%Y-%m-%d"), "remembered for that folder and agent", told)
+
+    print("Its entries go to the same journal, though renamed")
+    prompt(phone, sid, "tool journal_write " + json.dumps({"text": "From the worktree."}))
+    check(answer(phone, "journal_write").startswith("Written in renamed's journal"), "the journal of the same first commit",
+          answer(phone, "journal_write"))
+    files = journal_files(stage)
+    written = open(files[0]).read() if files else ""
+    check(len(files) == 1 and "/renamed-" in files[0]
+          and re.search(r"^## \d\d:\d\d · tab alpha-wt · .+ · chat " + re.escape(sid) + "$", written, re.M),
+          "one journal for the repository's worktrees", (files, written[-300:]))
+    check(len([t for t in user_texts(stage, sid) if NEWS in t]) == 1, "the journal's line came once")
+
+    print("A message typed during the turn goes before the reminder")
+    prompt(phone, sid, "context 210000")
+    prompt(phone, sid, "busy 1.5", then="context 210500")
+    said = user_texts(stage, sid)
+    waited = [i for i, t in enumerate(said) if t == "context 210500"]
+    reminded = [i for i, t in enumerate(said) if REMINDED in t]
+    check(len(waited) == 1 and len(reminded) == 1 and waited[0] < reminded[0],
+          "the user's message, then the reminder", [t[:60] for t in said[-6:]])
+
+
+def first_commit_run(stage, gamma, log):
+    wait_for_log(log, "phone access: Listening on laptop:%d" % PORT)
+    phone = Phone(OWN_PHONE, "phone")
+    sid = phone.request("initialize", init_params())["_meta"]["plasmallm"]["sessionId"]
+
+    print("A repository with no commit yet: a journal by its path")
+    prompt(phone, sid, "tool journal_write " + json.dumps({"text": "Before the first commit."}))
+    check(answer(phone, "journal_write").startswith("Written in gamma's journal"), "written", answer(phone, "journal_write"))
+    by_path = os.path.join(stage, "data", "plasmallm", "journal", "gamma-" + hashlib.sha1(gamma.encode()).hexdigest()[:8])
+    check(os.path.isdir(by_path), "in a folder named by the path's hash", journal_files(stage))
+
+    print("After the first commit, it carries on, renamed by the commit")
+    git("commit", "-q", "--allow-empty", "-m", "start", cwd=gamma)
+    prompt(phone, sid, "tool journal_write " + json.dumps({"text": "After the first commit."}))
+    by_commit = os.path.join(stage, "data", "plasmallm", "journal", "gamma-" + first_commit(gamma))
+    files = [f for f in journal_files(stage) if "/gamma-" in f]
+    written = open(files[0]).read() if files else ""
+    check(len(files) == 1 and files[0].startswith(by_commit + "/") and not os.path.exists(by_path),
+          "the folder is renamed by the first commit", files)
+    check("Before the first commit." in written and "After the first commit." in written, "with both entries in it", written)
+    prompt(phone, sid, "tool journal_read {}")
+    check(answer(phone, "journal_read").startswith("The newest 2 of 2 entries in gamma's journal"), "journal_read finds both",
+          answer(phone, "journal_read")[:200])
+
+
+def main():
+    if not os.path.exists(pt.PREVIEW):
+        sys.exit(f"Build first: {pt.PREVIEW} is missing")
+    stage = tempfile.mkdtemp(prefix="plasmallm-journal-")
+    alpha, tree, gamma = os.path.join(stage, "alpha"), os.path.join(stage, "alpha-wt"), os.path.join(stage, "gamma")
+    for folder in (alpha, gamma, os.path.join(stage, "claude"), os.path.join(stage, "config", "plasmallm")):
+        os.makedirs(folder)
+    with open(os.path.join(stage, ".gitconfig"), "w") as f:
+        f.write(f"[user]\n\tname = {GIT_NAME}\n")
+    git("init", "-q", "-b", "main", cwd=gamma)
+    git("init", "-q", "-b", "main", cwd=alpha)
+    git("config", "user.name", LOCAL_NAME, cwd=alpha)
+    with open(os.path.join(alpha, "README.md"), "w") as f:
+        f.write("alpha\n")
+    git("add", "README.md", cwd=alpha)
+    git("commit", "-q", "-m", "start", cwd=alpha)
+    git("worktree", "add", "-q", "-b", "side", tree, cwd=alpha)
+    print(f"Working in {stage}")
+    log = None
+    ok = False
+    try:
+        print("A chat in alpha")
+        app, log = start_app(stage, "first", alpha)
+        try:
+            first_run(stage, alpha, log)
+        finally:
+            stop_app(app)
+        print("A chat in its worktree, the journal renamed, the agent toured before the journal")
+        hashed = glob.glob(os.path.join(stage, "data", "plasmallm", "journal", "alpha-*"))
+        os.rename(hashed[0], re.sub(r"alpha-([0-9a-f]{8})$", r"renamed-\1", hashed[0]))
+        with open(chats_json(stage)) as f:
+            memory = json.load(f)
+        memory.setdefault("folders", {}).setdefault(tree, {})["welcomed:claude-acp"] = "2026-11-01"
+        with open(chats_json(stage), "w") as f:
+            json.dump(memory, f)
+        app, log = start_app(stage, "worktree", tree, welcome=True, steering=False)
+        try:
+            worktree_run(stage, tree, log)
+        finally:
+            stop_app(app)
+        print("A chat in gamma, a repository with no commit yet")
+        app, log = start_app(stage, "fresh", gamma)
+        try:
+            first_commit_run(stage, gamma, log)
+        finally:
+            stop_app(app)
+        for name in ("first", "worktree", "fresh"):
+            with open(os.path.join(stage, name + ".log"), errors="replace") as f:
+                errors = [line for line in f.read().splitlines() if re.search(r"TypeError|ReferenceError|qml:.*[Ee]rror|\.qml:\d+", line)]
+            check(not errors, f"no QML errors ({name} run)", errors[:5])
+        ok = True
+    except Exception as e:
+        print(f"FAILED after {pt.passed} checks: {e}")
+        print(f"The window's output: {log}")
+        sys.exit(1)
+    finally:
+        if ok:
+            shutil.rmtree(stage, ignore_errors=True)
+    print(f"All {pt.passed} checks passed.")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,12 @@
+/build/
+/build-*/
+*.user
+__pycache__/
+.qmlls.ini
+# clangd's index of the project (docs/lsp-tools.md)
+/.cache/
+# The to-do list: private working notes, kept out of the public repository
+/TASKLIST.md
+# Instructions for the coding agents that work on it, kept on this computer
+/CLAUDE.md
+/.claude/

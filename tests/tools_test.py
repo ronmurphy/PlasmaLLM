@@ -1,0 +1,193 @@
+#!/usr/bin/env python3
+"""Tests, headless, the safeguards on the app's own tools (TASKLIST item 43).
+
+    python3 tests/tools_test.py
+
+Every tool of the "plasmallm" server sits in
+one group ("read", "seen" or "asks", agenttoolrules.cpp) with a readOnlyHint
+that agrees, and what the agent reads (the server's instructions, the tools'
+descriptions, the chat's instructions and the welcome tour) names only tools
+it can call. AgentSession::toolProblems() says what's wrong; this runs the
+window with the mock agent and checks it in each setup the tool list depends
+on: screenshots of the desktop or none, restart_app on or off, the terminal,
+notes, phone access, and (a second run) the test window's ui_* tools and
+the language-server tools (go_to_definition, find_references). A
+third run has the agent ask before each of the app's tools, as Claude's
+adapter does in Manual mode: the app answers itself for the "read" and
+"seen" tools, and asks the user about the rest.
+"""
+
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import phone_test as pt  # noqa: E402
+
+ROOT = pt.ROOT
+check = pt.check
+
+HARNESS = r"""
+import QtQuick
+import io.github.plasmallm.backend
+
+Item {
+    id: root
+    property var win: null
+    property var steps: []
+    property int stepIndex: 0
+
+    function check(ok, what) { console.log("CHECK " + (ok ? "ok" : "FAIL") + " " + what); }
+    function s(i) { return win.tabList[i].session; }
+    function ready(i) { return win.tabList.length > i && s(i).status === AgentSession.Ready && s(i).sessionId.length > 0 && !s(i).replaying; }
+    function problems(what) { const p = s(0).toolProblems(); check(p.length === 0, what + ": " + (p.length ? p.join("; ") : "no problems")); }
+
+    Component.onCompleted: {
+        const component = Qt.createComponent("file:@ROOT@/preview/Preview.qml");
+        if (component.status !== Component.Ready) {
+            console.log("LOAD " + component.errorString());
+            Qt.quit();
+            return;
+        }
+        win = component.createObject(null);
+        steps = run();
+    }
+    Timer {
+        interval: 100; repeat: true; running: root.win !== null
+        onTriggered: {
+            const step = root.steps[root.stepIndex];
+            if (step && (!step.until || step.until())) {
+                root.stepIndex++;
+                if (step.then) step.then();
+            }
+        }
+    }
+    Timer { interval: 60000; running: true; onTriggered: { console.log("TIMEOUT at step " + root.stepIndex); Qt.quit(); } }
+
+    function run() {
+        return @STEPS@;
+    }
+    function setups() {
+        return [
+            { until: () => ready(0), then: () => {
+                check(s(0).toolGroup("note_send") === "asks" && s(0).toolGroup("code_map") === "read"
+                      && s(0).toolGroup("wake_me") === "seen" && s(0).toolGroup("no_such_tool") === "",
+                      "tools have groups, an unknown one none");
+                problems("the window as it starts (@SETUP@)");
+                s(0).screenshotAccess = "desktop";
+                problems("screenshots of the desktop allowed");
+                s(0).screenshotAccess = "off";
+                problems("screenshots off");
+                s(0).canRestartApp = !s(0).canRestartApp;
+                problems("restart_app and app_status " + (s(0).canRestartApp ? "on" : "off"));
+                s(0).terminalAvailable = !s(0).terminalAvailable;
+                problems("the terminal tools " + (s(0).terminalAvailable ? "on" : "off"));
+                s(0).noteBoard = null;
+                problems("no notes (a chat without tabs)");
+                s(0).phoneHost = null;
+                problems("no phone access");
+                Qt.quit();
+            } },
+        ];
+    }
+    // Claude asks before each of the app's tools (MOCK_ASK_APP_TOOLS, as in
+    // Manual mode): the app answers for "read" and "seen" tools itself.
+    function asking() {
+        const tool = call => s(0).appToolOf(call);
+        return [
+            { until: () => ready(0), then: () => {
+                check(tool({_meta: {claudeCode: {toolName: "mcp__plasmallm__code_map", mcpServer: {name: "plasmallm"}}}}) === "code_map"
+                      && tool({name: "mcp_plasmallm_todo_add"}) === "todo_add" && tool({title: "mcp__plasmallm__wake_me"}) === "wake_me",
+                      "the app's tools are known by Claude's, Antigravity's and a plain title's name");
+                check(tool({_meta: {claudeCode: {toolName: "Bash"}}, title: "mcp__plasmallm__code_map"}) === ""
+                      && tool({title: "echo mcp__plasmallm__code_map && rm -r ."}) === ""
+                      && tool({_meta: {claudeCode: {toolName: "mcp__plasmallm__code_map", mcpServer: {name: "other"}}}}) === ""
+                      && tool({_meta: {claudeCode: {toolName: "mcp__tablet__tap"}}}) === "",
+                      "but not a command naming one, another server's tool or the tablet's");
+                s(0).sendPrompt('tool code_map {"name": "main"}\ntool todo_add {"text": "Tried the tools"}\n'
+                                + 'tool go_to_definition {"path": "main.rs", "line": 1, "name": "main"}\n'
+                                + 'tool note_send {"to": "all", "text": "Hello"}', []);
+            } },
+            { until: () => s(0).pendingPermissionCount === 1, then: () => {
+                const log = s(0).log;
+                check(log.indexOf("Allowed without asking (the app's own tool, changes nothing): mcp__plasmallm__code_map") >= 0,
+                      "code_map ran without asking");
+                check(log.indexOf("Allowed without asking (the app's own tool, seen in the app): mcp__plasmallm__todo_add") >= 0,
+                      "todo_add ran without asking");
+                check(log.indexOf("Allowed without asking (the app's own tool, changes nothing): mcp__plasmallm__go_to_definition") >= 0,
+                      "go_to_definition ran without asking");
+                check(log.indexOf("note_send") >= 0 && log.indexOf("Allowed without asking (the app's own tool, changes nothing): mcp__plasmallm__note_send") < 0
+                      && log.indexOf("seen in the app): mcp__plasmallm__note_send") < 0, "note_send asks the user");
+                s(0).respondPermission("1", "reject");
+            } },
+            { until: () => ready(0) && s(0).status === AgentSession.Ready && s(0).chat.transcript().indexOf("wasn't allowed") >= 0, then: () => {
+                check(s(0).chat.transcript().indexOf("Tried the tools") >= 0, "the to-do item was added");
+                Qt.quit();
+            } },
+        ];
+    }
+}
+"""
+
+
+def run(setup, extra_env, steps="setups()", least=8):
+    work = tempfile.mkdtemp(prefix="plasmallm-tools-")
+    folder = os.path.join(work, "alpha")
+    os.makedirs(folder)
+    with open(os.path.join(folder, "TASKLIST.md"), "w") as f:
+        f.write("# To do\n\n- [ ] **1. Something**: to do.\n")
+    config = os.path.join(work, "preview.conf")
+    with open(config, "w") as f:
+        f.write("[%General]\nautoStart=true\nnotifyOnPermission=false\nnotifyOnFinish=false\n"
+                f"\n[Window]\ncurrentTab=0\ntabs={json.dumps(json.dumps([{'folder': folder}]))}\n")
+    env = dict(os.environ, HOME=work, XDG_DATA_HOME=os.path.join(work, "data"), XDG_CONFIG_HOME=os.path.join(work, "config"),
+               XDG_CACHE_HOME=os.path.join(work, "cache"), MOCK_ACP_STORE=os.path.join(work, "store.json"),
+               CLAUDE_CONFIG_DIR=os.path.join(work, "claude"), TMPDIR=work,
+               PLASMALLM_TMUX_COMMAND=f"{sys.executable} {os.path.join(ROOT, 'tests', 'fake_tmux.py')}",
+               PLASMALLM_TAILSCALE_COMMAND=f"{sys.executable} {os.path.join(ROOT, 'tests', 'fake_tailscale.py')}",
+               QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software", QT_FORCE_STDERR_LOGGING="1", **extra_env)
+    print(f"{setup}: working in {work}")
+    harness = os.path.join(work, "harness.qml")
+    with open(harness, "w") as f:
+        f.write(HARNESS.replace("@ROOT@", ROOT).replace("@SETUP@", setup).replace("@STEPS@", steps))
+    log = os.path.join(work, "window.log")
+    with open(log, "w") as out:
+        code = subprocess.run(["timeout", "90", pt.PREVIEW, "--config", config, "--verbose",
+                               "--command", f"{sys.executable} {os.path.join(ROOT, 'tests', 'mock_agent.py')}",
+                               "--qml", harness],
+                              env=env, stdout=out, stderr=subprocess.STDOUT, cwd=ROOT).returncode
+    with open(log, errors="replace") as f:
+        text = f.read()
+    found = re.findall(r"CHECK (ok|FAIL) (.*)", text)
+    check(len(found) >= least, f"{setup}: the harness ran its checks", len(found))
+    for status, what in found:
+        check(status == "ok", what)
+    errors = [line for line in text.splitlines() if re.search(r"TypeError|ReferenceError|LOAD |TIMEOUT|qml:.*[Ee]rror|\.qml:\d+", line)]
+    check(not errors, f"{setup}: no QML errors or timeouts", errors[:5])
+    check(code == 0, f"{setup}: the window ended normally", code)
+
+
+# src/lsp's stand-in language server as rust-analyzer, and the others not
+# installed, so go_to_definition and find_references are offered whatever
+# this computer has. Without these, the real servers aren't switched on yet,
+# and the tools aren't offered.
+LSP = {"PLASMALLM_LSP_RUST_ANALYZER": f'"{sys.executable}" "{os.path.join(ROOT, "src", "lsp", "tests", "fake_lsp.py")}"',
+       "PLASMALLM_LSP_CLANGD": "", "PLASMALLM_LSP_QMLLS": "", "PLASMALLM_LSP_GODOT_PORT": ""}
+
+
+def main():
+    try:
+        run("the usual tools", {})
+        run("with the test window's ui_* tools and a language server", {"PLASMALLM_UI_TOOLS": "1", **LSP})
+        run("Claude asking before each tool", {"MOCK_ASK_APP_TOOLS": "1", **LSP}, "asking()", 7)
+    except (AssertionError, subprocess.TimeoutExpired) as e:
+        print(f"FAILED after {pt.passed} checks: {e}")
+        sys.exit(1)
+    print(f"All {pt.passed} checks passed.")
+
+
+if __name__ == "__main__":
+    main()

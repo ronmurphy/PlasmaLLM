@@ -1,0 +1,163 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<kcfg xmlns="http://www.kde.org/standards/kcfg/1.0"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:schemaLocation="http://www.kde.org/standards/kcfg/1.0 http://www.kde.org/standards/kcfg/1.0/kcfg.xsd">
+  <kcfgfile name=""/>
+
+  <group name="Agent">
+    <entry name="agentCommand" type="String">
+      <label>Command line that starts the ACP agent</label>
+      <default>claude-agent-acp</default>
+    </entry>
+    <entry name="agentEnvironment" type="String">
+      <label>Extra environment variables for the agent, KEY=VALUE per line</label>
+      <default></default>
+    </entry>
+    <entry name="workingDirectory" type="String">
+      <label>Project folder the agent works in (empty = home)</label>
+      <default></default>
+    </entry>
+    <entry name="recentDirectories" type="StringList">
+      <label>Recently used project folders</label>
+      <default></default>
+    </entry>
+    <entry name="autoStart" type="Bool">
+      <label>Start the agent when a tab opens</label>
+      <default>true</default>
+    </entry>
+    <entry name="agentScreenshots" type="String">
+      <label>What the agent's screenshot tool may capture: desktop (the window and the whole desktop), window (only the app's window) or off</label>
+      <default>desktop</default>
+    </entry>
+    <entry name="agentScreenshotsFrugal" type="Bool">
+      <label>Token frugal: screenshots reach the agent smaller unless it asks for the large size</label>
+      <default>false</default>
+    </entry>
+    <entry name="blastRadius" type="String">
+      <label>After each turn that changed code, check what it may have broken (blast_radius): agent (the chat shows it and the agent hears it), me (only the chat shows it) or off</label>
+      <default>agent</default>
+    </entry>
+    <entry name="searchAnswers" type="Bool">
+      <label>When an agent searches a second time for a code name the code map knows, Plasma LLM gives it the code map's short answer (once per name in a chat), and counts what came of it</label>
+      <default>true</default>
+    </entry>
+    <entry name="lspThreads" type="String">
+      <label>How much of the processor the language servers (clangd, rust-analyzer) may use as they read a project: half (half the threads) or allButOneCore (all but one core)</label>
+      <default>half</default>
+    </entry>
+    <entry name="lspServersOff" type="String">
+      <label>The language servers switched off, by id, separated by commas (clangd, qmlls, rust-analyzer, godot); agents use code_map for their languages instead</label>
+      <default></default>
+    </entry>
+    <entry name="agentTerminal" type="String">
+      <label>Where the agent types with its terminal tools: ask (it asks you first), yours (your terminal tab, so you see each command) or own (a tab of its own). Projects can have their own choice.</label>
+      <default>ask</default>
+    </entry>
+    <entry name="terminalShell" type="String">
+      <label>The shell the Terminal tab starts: empty for your usual one ($SHELL), or bash, zsh or fish.</label>
+      <default></default>
+    </entry>
+    <entry name="terminalPlain" type="Bool">
+      <label>Start the Terminal tab's shell plain: without its own startup files, with a short prompt showing only the folder.</label>
+      <default>false</default>
+    </entry>
+    <entry name="phoneAccess" type="Bool">
+      <label>Let DroidACP on your phone or tablet use the chat, over Tailscale (your devices only)</label>
+      <default>false</default>
+    </entry>
+    <entry name="phonePort" type="Int">
+      <label>The port phone access listens on (on this computer's Tailscale address)</label>
+      <default>8766</default>
+    </entry>
+    <entry name="tabletTools" type="Bool">
+      <label>Let the agent use a connected tablet: read its allowed apps and open them, through DroidACP and TabDesk on the tablet</label>
+      <default>false</default>
+    </entry>
+    <entry name="tabletApprovalsElsewhere" type="Bool">
+      <label>Ask to approve the agent's tablet actions only on this computer and other devices, not on the tablet it is using</label>
+      <default>true</default>
+    </entry>
+    <entry name="dailyClothes" type="Bool">
+      <label>Agents may change their pixel person's clothes (shirt, accessories, letter) once a day, and the day's first message reminds them</label>
+      <default>true</default>
+    </entry>
+    <entry name="tellLastChat" type="Bool">
+      <label>A new chat's first message tells the agent how the last chat in its folder ended (its last messages and what's uncommitted)</label>
+      <default>true</default>
+    </entry>
+    <entry name="welcomeAgents" type="Bool">
+      <label>An agent new to a project gets a short tour of Plasma LLM as its first message (each agent, once per folder)</label>
+      <default>true</default>
+    </entry>
+    <entry name="compactAt" type="Int">
+      <label>After a turn, Plasma LLM sends the agent /compact once its context passes this many tokens (0: never). Only for agents that offer /compact.</label>
+      <default>250000</default>
+    </entry>
+    <entry name="compactBeforeCold" type="Int">
+      <label>A Claude chat of at least this many tokens, idle until five minutes before its prompt cache would expire (an hour after its last request), is compacted while the cache still holds it (0: never).</label>
+      <default>100000</default>
+    </entry>
+    <entry name="compactInstructions" type="String">
+      <label>Sent with /compact to agents that take instructions (Claude). Keep in step with preview/Preview.qml.</label>
+      <default>Write the older part of this chat as a short list, marked plainly as a summary. Keep the last few exchanges word for word. Plasma LLM keeps the whole chat: for the user's exact words, a decision or a number you left out, search it with the chat_search tool instead of guessing. Before relying on the summary, check the files and the git log. Leave memory files alone unless it's necessary.</default>
+    </entry>
+    <entry name="extraAgentPaths" type="String">
+      <label>Folders (or files) outside the project where agents keep things, such as pictures they generate, separated by ";": a picture a reply names reaches your devices from these too. Agents add to it with extra_paths.</label>
+      <default>~/.gemini/antigravity-cli/brain</default>
+    </entry>
+    <entry name="notesStartTurns" type="Bool">
+      <label>In the window, a note from another tab's agent starts a turn for an idle agent (at most 8 in a row without you writing to it)</label>
+      <default>true</default>
+    </entry>
+    <entry name="showAgentNotes" type="Bool">
+      <label>Show the agents' notes to each other in the chat (otherwise the chat leaves them out)</label>
+      <default>false</default>
+    </entry>
+    <entry name="resumeLastChat" type="Bool">
+      <label>Reopen the folder's last chat when the agent starts or the folder changes</label>
+      <default>true</default>
+    </entry>
+  </group>
+
+  <group name="Chat">
+    <entry name="showThinking" type="Bool">
+      <label>Show the agent's thinking</label>
+      <default>true</default>
+    </entry>
+    <entry name="showAnimations" type="Bool">
+      <label>Show animations (e.g. a ticked to-do item slides away)</label>
+      <default>true</default>
+    </entry>
+    <entry name="showPixelPeople" type="Bool">
+      <label>Show the agents as pixel people above the message box</label>
+      <default>true</default>
+    </entry>
+    <entry name="showTabBar" type="Bool">
+      <label>Show the window's tab bar (off: the pixel people switch tabs)</label>
+      <default>true</default>
+    </entry>
+    <entry name="notifyOnPermission" type="Bool">
+      <label>Send a notification when the agent asks for permission</label>
+      <default>true</default>
+    </entry>
+    <entry name="notifyOnFinish" type="Bool">
+      <label>Send a notification when the agent finishes a turn</label>
+      <default>false</default>
+    </entry>
+  </group>
+
+  <group name="Layout">
+    <entry name="sidePanelVisible" type="Bool">
+      <default>true</default>
+    </entry>
+    <entry name="sidePanelWidth" type="Int">
+      <default>380</default>
+    </entry>
+    <entry name="sidePanelTab" type="String">
+      <default>files</default>
+    </entry>
+    <entry name="showHiddenFiles" type="Bool">
+      <default>false</default>
+    </entry>
+  </group>
+</kcfg>

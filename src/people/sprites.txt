@@ -1,0 +1,1500 @@
+# Pixel People: one small person per agent, posed by what the agent is doing.
+#
+# Shared by DroidACP and TabDesk (and any app that wants them): a plain text format, so
+# both draw the same people from the same data. DroidACP's reader is
+# core/.../people/PixelPeople.kt; tools/pixelpeople/preview.py draws every pose as a PNG.
+#
+# Format: sections start with a keyword line; `grid <label> <x> <y>` is followed by rows
+# of one character per pixel, ended by a blank line. "." is transparent. Colours are the
+# palette's, except the ones a person's look sets:
+#   S s r   skin, its shade and blush (from `option skin`)
+#   H h     hair and its shade (from `option haircolor`)
+#   T t     shirt and its shade (the chosen `option shirt`, else the agent's colours from
+#           `agent`: one colour, or stripes row by row)
+#   J j     pants, shorts or skirt and its shade (the chosen `option bottomcolor`; a dress,
+#           `bottom` with `color shirt`, is the shirt's T t)
+#   L       the letter on the shirt (white or dark, whichever shows on the shirt)
+#   A a     an accessory's own colours (its `A` and `a` lines)
+#
+# Every pose is 32 x 32 pixels, drawn in the order of its lines (a grid ends at a blank line):
+#   use <name> <x> <y>     a shared part (or the person's `bottom`'s grid of that name)
+#   grid base|over <x> <y> pixels of its own
+#   @head                  the face, eyes, hair and accessories, at the pose's `head x y`
+#                          (a long hair's back is drawn first of all, under everything)
+#   letter <x> <y>         the shirt's letter, 3 x 5
+#   effect <name> <x> <y>  a bubble or sign
+# `eyes open|closed|down|up` picks the eyes; `head none` draws no person (an empty chair,
+# the break room).
+#
+# Animation. A `part` or `sign` may have `frame` blocks after its grid, each the grid's
+# height by its widest row, ended by a blank line. A frame says only what changes from the
+# one before: a letter paints, "." clears, "_" keeps. The grid is frame 0, and it's what a
+# still person shows (with animation off, or in an app that doesn't animate), so it's the
+# whole picture. `fps <n>` (1 to 30, else 4) is how many frames a second. The face's
+# `blink <closed ms> <every ms> <eyes...>` closes those eyes for a moment, so a pose
+# with them blinks. Readers that don't animate skip all this and draw frame 0. They read
+# frame rows as plain lines, so a row must never be a section keyword (`face`, `part`, ...)
+# or `grid`.
+#
+# The frame shown is worked out from the wall clock alone, so every app shows the same one
+# without talking to the others, with whole numbers only (64-bit):
+#   phase    = fnv1a32 of the person's PlasmaLLM tabId in UTF-8, unsigned (its sessionId
+#              without one): fnv1a32("") = 811c9dc5, ("a") = e40c292c, ("godotproj") = 8990f585
+#   t        = now_ms + phase   (milliseconds since 1970)
+#   frame    = (t * fps / 1000) mod (1 + the number of frame blocks)
+#   blinking = t mod <every ms> < <closed ms>
+# A frame of the wrong size makes its whole section still (preview.py stops on it).
+#
+# The options are what an agent picks once, for its own Pixel Person: skin, hair,
+# haircolor, accessories (up to 2), a letter (A-Z, 0-9 or none), a shirt colour, and a
+# bottom (pants, shorts, skirt or dress) with its colour. A `bottomcolor` line may give
+# its shade after the colour; the other shades are worked out from the colour. The
+# agent's own colours (`agent <id>`) are drawn as a bar under the person, so people from
+# different agents stay apart whatever they wear: 22 x 4 pixels, outlined in `k` (in `G`
+# when its colours are as dark as that, so it shows on a dark screen) with its corners left
+# out, the colours side by side in the middle two rows (the lower one shaded 0.8). Until an
+# agent chooses a shirt, it wears its agent's colours.
+
+palette
+k 26222B
+E 1E1B24
+M A24A4A
+W F4F4F4
+w C8CCD4
+g 8C919B
+G 4D515B
+P 3A4766
+p 2C364F
+B 5A3B2A
+U 6EC1F0
+u 3C7DB8
+N A0693A
+n 774A27
+Y F5C542
+y C99A1E
+R E5484D
+Q A8323A
+V 5CB85C
+C F7F1E1
+c C9BFA8
+Z 8FA7E8
+
+option skin
+pale FCE3D0
+light F6CFAE
+medium-light E3AC85
+medium C68A60
+medium-dark 8F5B3A
+dark 5C3A26
+
+option haircolor
+black 1F1C22
+dark-brown 3B2A20
+brown 6B4630
+auburn 8C3B22
+ginger D2691E
+blond E8C468
+platinum F1E6C0
+grey 9A9AA0
+white ECECEC
+blue 3F7BD9
+teal 2BA6A0
+green 4FA44F
+pink E77FB3
+purple 8E5BD6
+red C8323C
+
+option shirt
+red D64545
+orange E8833A
+yellow E8C547
+lime 9BCB3C
+green 3F9A55
+teal 2BA6A0
+cyan 3CB4D8
+blue 3F7BD9
+navy 2F4A7A
+purple 7A4FB0
+pink E77FB3
+maroon 8E2B3A
+brown 7A5236
+grey 8C919B
+black 2E2F33
+white EEEEEE
+
+# The colour of a person's pants, shorts or skirt (J j). The first is the default: the
+# navy everyone wore before there was a choice, with its own shade. A dress is the shirt's.
+option bottomcolor
+navy 3A4766 2C364F
+red D64545
+orange E8833A
+yellow E8C547
+lime 9BCB3C
+green 3F9A55
+teal 2BA6A0
+cyan 3CB4D8
+blue 3F7BD9
+purple 7A4FB0
+pink E77FB3
+maroon 8E2B3A
+brown 7A5236
+grey 8C919B
+black 2E2F33
+white EEEEEE
+denim 4A6FA5
+khaki B59C6B
+
+# Each agent's colours (from the agent's own name in ACP's agentInfo): its bar, and its
+# shirt until it chooses one (stripes run row by row there).
+agent claude D97757
+agent gemini 4285F4 EA4335 FBBC05 34A853
+agent codex 202123
+agent copilot 8957E5
+agent qwen 615CED
+agent mistral FA520F FFD800
+agent deepseek 4D6BFE
+agent opencode 5F6670
+agent goose F2F2F2
+agent local 8C919B
+agent unknown E8E8E8
+
+face
+grid front 0 0
+..kkkkkkkk..
+.kSSSSSSSSk.
+kSSSSSSSSSSk
+kSSSSSSSSSSk
+kSSSSSSSSSSk
+kSSSSSSSSSSk
+kSSSSSSSSSSk
+kSrSSSSSSrSk
+.kSSSMMSSSk.
+..kkkkkkkk..
+
+eyes open 3,5 3,6 8,5 8,6
+eyes closed 2,6 3,6 8,6 9,6
+eyes down 3,6 8,6
+eyes up 3,5 8,5
+blink 150 4000 open up
+
+hair short
+grid front -1 -1
+..kkkkkkkkkk..
+.kHHHHHHHHHHk.
+kHHHHHHHHHHHHk
+kHHHHHHHHHHHHk
+kHHHhHHHHhHHHk
+kHHh......hHHk
+kHk........kHk
+
+hair long
+grid back -2 2
+.kkkkkkkkkkkkkk.
+kHHHHHHHHHHHHHHk
+kHHHHHHHHHHHHHHk
+kHHHHHHHHHHHHHHk
+kHHHHHHHHHHHHHHk
+kHHHHHHHHHHHHHHk
+kHHHHHHHHHHHHHHk
+kHHHHHHHHHHHHHHk
+kHHHHHHHHHHHHHHk
+kHHHHHHHHHHHHHHk
+khHHHHHHHHHHHHhk
+.kkkkkkkkkkkkkk.
+
+grid front -1 -1
+..kkkkkkkkkk..
+.kHHHHHHHHHHk.
+kHHHHHHHHHHHHk
+kHHHHHHHHHHHHk
+kHHHhHHHHhHHHk
+kHHh......hHHk
+kHk........kHk
+kHk........kHk
+kHk........kHk
+
+hair bob
+grid front -1 -1
+..kkkkkkkkkk..
+.kHHHHHHHHHHk.
+kHHHHHHHHHHHHk
+kHHHHHHHHHHHHk
+kHHHHHHHHHHHHk
+kHHk......kHHk
+kHHk......kHHk
+kHHk......kHHk
+khhk......khhk
+.kk........kk.
+
+hair spiky
+grid front -1 -3
+..k...k...k...
+.kHk.kHk.kHk..
+.kHHkHHHkHHHk.
+.kHHHHHHHHHHk.
+kHHHHHHHHHHHHk
+kHHHHHHHHHHHHk
+kHHhHHhHHhHHHk
+kHh........hHk
+
+hair curly
+grid front -2 -3
+...kkkkkkkkkk...
+..kHHhHHhHHhHk..
+.kHhHHHHHHHHhHk.
+kHHHHhHHHhHHHHHk
+kHhHHHHHHHHHHhHk
+kHHHHHhHHhHHHHHk
+kHHhHHHHHHHHhHHk
+kHHHk......kHHHk
+.kHk........kHk.
+.kHk........kHk.
+..k..........k..
+
+hair bun
+grid front -1 -4
+.....kkkk.....
+....kHHHHk....
+....kHhHHk....
+..kkkkkkkkkk..
+.kHHHHHHHHHHk.
+kHHHHHHHHHHHHk
+kHHHHHHHHHHHHk
+kHHHhHHHHhHHHk
+kHh........hHk
+
+hair ponytail
+grid back 9 1
+...kk.
+..kHHk
+.kHHHk
+.kHHHk
+..kHHk
+..kHHk
+...kHk
+...kk.
+
+grid front -1 -1
+..kkkkkkkkkk..
+.kHHHHHHHHHHk.
+kHHHHHHHHHHHHk
+kHHHHHHHHHHHHk
+kHHHhHHHHhHHHk
+kHh........hHk
+
+hair mohawk
+grid front 3 -4
+..kkkk..
+.kHHHHk.
+.kHHHHk.
+.kHHHHk.
+.kHHHHk.
+..khhk..
+
+hair buzz
+grid front 0 0
+..kkkkkkkk..
+.khhhhhhhhk.
+khhhhhhhhhhk
+khSSSSSSSShk
+
+hair swoop
+grid front -1 -1
+..kkkkkkkkkk..
+.kHHHHHHHHHHk.
+kHHHHHHHHHHHHk
+kHHHHHHHHHHHHk
+kHHHHHHHHHhhHk
+kHHHHHHk...hHk
+kHHhkk.....kHk
+
+hair bald
+grid front 0 0
+...WW.......
+
+accessory glasses
+A 2B2B33
+grid front 0 4
+.AAAA..AAAA.
+AA..AAAA..AA
+.A..A..A..A.
+.AAAA..AAAA.
+
+accessory roundglasses
+A C9A227
+grid front 1 4
+.AA...AA..
+A..A.A..A.
+A..AAA..A.
+.AA...AA..
+
+accessory sunglasses
+A 15151A
+a 4A5563
+grid front 0 4
+.kkkk..kkkk.
+kkAakkkkAakk
+.kAAk..kAAk.
+..kk....kk..
+
+accessory cap
+A 3F7BD9
+a 2D5BA8
+grid front -1 -3
+...kkkkkkk....
+..kAAAAAAAk...
+.kAAAAAAAAAk..
+.kAAAAAAAAAAkk
+.kaaaaaaaaaaaak
+..kkkkkkkkkkkk.
+
+accessory beanie
+A C8323C
+a 8E2128
+grid front -1 -4
+......kk......
+.....kWWk.....
+...kkkkkkkk...
+..kAAAAAAAAk..
+.kAAAAAAAAAAk.
+kAAAAAAAAAAAAk
+kaaaaaaaaaaaak
+.kkkkkkkkkkkk.
+
+accessory beret
+A 2B2B33
+a 15151A
+grid front 0 -3
+......kk....
+...kkkAAkkk.
+..kAAAAAAAAk
+.kAAAAAAAAAAk
+.kaaaaaaaaak.
+..kkkkkkkkk.
+
+accessory headphones
+A 4D515B
+a 2B2B33
+grid front -1 -2
+...kkkkkkkk...
+..kAAAAAAAAk..
+.kA........Ak.
+kA..........Ak
+kA..........Ak
+kA..........Ak
+kak........kak
+kak........kak
+kak........kak
+.k..........k.
+
+accessory bow
+A E77FB3
+a B85A8A
+grid front 8 -2
+kk...kk
+kAk.kAk
+kAAkAAk
+kak.kak
+kk...kk
+
+accessory flower
+A F4F4F4
+grid front 9 -1
+.k.k.
+kAkAk
+.kYk.
+kAkAk
+.k.k.
+
+accessory headband
+A 5CB85C
+grid front 0 2
+kAAAAAAAAAAk
+
+accessory crown
+A F5C542
+a C99A1E
+grid front 2 -4
+k..k..k.
+AkAAkAkA
+AAAAAAAA
+aaaaaaaa
+
+accessory earring
+A F5C542
+grid front -1 7
+A.
+
+accessory bowtie
+A C8323C
+a 8E2128
+# Two rows on the collar, so the shirt's letter (from row 15) stays clear.
+grid front 3 10
+Aa..aA
+AAkkAA
+
+accessory scarf
+A 2BA6A0
+a 1F7F7A
+grid front 0 9
+.kkkkkkkkkk.
+kAaAaAaAaAak
+.kkkkkkkkAak
+.........kak
+.........kk.
+
+# Holiday ones. A standing head has only 3 rows above it in the 32 x 32, so hats stay low.
+accessory santahat
+A D93A3F
+a A8252B
+grid front -1 -3
+....kkkkkkk.....
+..kkAAAAAAAkkk..
+.kAAAAAAAAAAaAkk
+kAAAAAAAAAAAkkWWk
+kWWWWWWWWWWWWkWWk
+kwwwwwwwwwwwwkkk.
+.kkkkkkkkkkkk....
+
+accessory antlers
+A 8A5A33
+a 63401F
+grid front -4 -3
+kAk.kAk......kAk.kAk
+.kAkAk........kAkAk.
+..kAaAk......kAaAk..
+....kaAk....kAak....
+
+accessory earmuffs
+A D93A3F
+a F4F4F4
+grid front -4 -2
+.....kkkkkkkkkk.....
+....kAAAAAAAAAAk....
+...kAk........kAk...
+..kAk..........kAk..
+.kkkk..........kkkk.
+kaaak..........kaaak
+kaWak..........kaWak
+kaaak..........kaaak
+kwwwk..........kwwwk
+.kkk............kkk.
+
+accessory partyhat
+A 3CB4D8
+a F5C542
+grid front 1 -3
+...kWWk...
+...kAAk...
+..kaaaak..
+.kAAAAAAk.
+kaaaaaaaak
+
+accessory rednose
+A E5484D
+a FF9A9A
+grid front 5 6
+aA
+AA
+
+# What a person wears below the shirt. A bottom's grids stand in for the shared parts they
+# are named after (`grid legs-stand 0 0` for `use legs-stand`), at the same place plus the
+# grid's x y; the parts it doesn't name are drawn as they are. Its colours are J j, the
+# chosen `option bottomcolor`, or the shirt's (T t) with `color shirt`. The first is the
+# default.
+
+bottom pants
+
+bottom shorts
+grid legs-stand 0 0
+...kJJJJJJk...
+...kjjkkjjk...
+...kSSkkSSk...
+...kSSkkSSk...
+..kBBBkkBBBk..
+..kkkk..kkkk..
+
+grid legs-sit 0 0
+..kJJJJJJJJk..
+..kjjjjjjjjk..
+...kSSkkSSk...
+...kSSkkSSk...
+..kBBBkkBBBk..
+..kkkk..kkkk..
+
+grid mini 0 0
+.kkkkk.
+kHHHHHk
+kSESESk
+kSSSSSk
+.kTTTk.
+kTTTTTk
+kJJJJJk
+.kSkSk.
+.kk.kk.
+
+bottom skirt
+grid legs-stand 0 0
+...kJJJJJJk...
+..kjjjjjjjjk..
+..kkSSkkSSkk..
+...kSSkkSSk...
+..kBBBkkBBBk..
+..kkkk..kkkk..
+
+grid legs-sit 0 0
+..kJJJJJJJJk..
+.kjjjjjjjjjjk.
+.kkkSSkkSSkkk.
+...kSSkkSSk...
+..kBBBkkBBBk..
+..kkkk..kkkk..
+
+grid mini 0 0
+.kkkkk.
+kHHHHHk
+kSESESk
+kSSSSSk
+.kTTTk.
+kTTTTTk
+kJJJJJk
+.kSkSk.
+.kk.kk.
+
+bottom dress
+color shirt
+grid legs-stand 0 0
+...kJJJJJJk...
+..kJJJJJJJJk..
+..kjjjjjjjjk..
+..kkSSkkSSkk..
+..kBBBkkBBBk..
+..kkkk..kkkk..
+
+grid legs-sit 0 0
+..kJJJJJJJJk..
+..kJJJJJJJJk..
+.kjjjjjjjjjjk.
+.kkkSSkkSSkkk.
+..kBBBkkBBBk..
+..kkkk..kkkk..
+
+grid mini 0 0
+.kkkkk.
+kHHHHHk
+kSESESk
+kSSSSSk
+.kTTTk.
+kTTTTTk
+kJJJJJk
+.kSkSk.
+.kk.kk.
+
+# Shared parts. A standing person: head at 10 3, torso at 9 13, legs at 9 21.
+# A seated one: chair at 8 7, head at 10 4, torso at 9 14, legs at 9 22.
+
+part torso-down
+grid base 0 0
+.kkTTTTTTTTkk.
+kTTTTTTTTTTTTk
+kTTkTTTTTTkTTk
+kTTkTTTTTTkTTk
+kTTkTTTTTTkTTk
+kSSktTTTTtkSSk
+kSSkttttttkSSk
+.kkkJJJJJJkkk.
+
+part torso-front
+grid base 0 0
+.kkTTTTTTTTkk.
+kTTTTTTTTTTTTk
+kTTkTTTTTTkTTk
+kTTkTTTTTTkTTk
+kTTkTTTTTTkTTk
+kTTktTTTTtkTTk
+kTTkttttttkTTk
+.kkkJJJJJJkkk.
+
+part torso-raise-right
+grid base 0 0
+.............kk.
+............kSSk
+............kSSk
+............kTTk
+............kTTk
+............kTTk
+............kTTk
+............kTTk
+.kkTTTTTTTTTTTTk
+kTTTTTTTTTTTTkk.
+kTTkTTTTTTTTk...
+kTTkTTTTTTTTk...
+kTTkTTTTTTTTk...
+kSSktTTTTTTtk...
+kSSkttttttttk...
+.kkkJJJJJJkkk...
+
+part torso-raise-both
+grid base 0 0
+.kk..............kk.
+kSSk............kSSk
+kSSk............kSSk
+kTTk............kTTk
+kTTk............kTTk
+kTTk............kTTk
+kTTk............kTTk
+kTTk............kTTk
+kTTTTTTTTTTTTTTTTTTk
+.kkTTTTTTTTTTTTTTkk.
+...kTTTTTTTTTTTTk...
+...kTTTTTTTTTTTTk...
+...kTTTTTTTTTTTTk...
+...ktTTTTTTTTTTtk...
+...kttttttttttttk...
+...kkkJJJJJJkkk.....
+
+part torso-point-left
+grid base 0 0
+.......kkTTTTTTTTkk.
+kkkkkkkTTTTTTTTTTTTk
+kSSTTTTTTTkTTTTTkTTk
+kSSkkkkkkTkTTTTTkTTk
+.kk.....kTkTTTTTkTTk
+........kTktTTTtkSSk
+........kTkttttkkSSk
+.........kkkJJJJJkkk.
+
+part legs-stand
+grid base 0 0
+...kJJJJJJk...
+...kJJkkJJk...
+...kJJkkJJk...
+...kJJkkJJk...
+..kBBBkkBBBk..
+..kkkk..kkkk..
+
+part legs-sit
+grid base 0 0
+..kJJJJJJJJk..
+..kJJJJJJJJk..
+...kJJkkJJk...
+...kJJkkJJk...
+..kBBBkkBBBk..
+..kkkk..kkkk..
+
+part torso-hands-face
+grid base 0 0
+.kk..............kk.
+kSSk............kSSk
+kSSk............kSSk
+kTTk............kTTk
+kTTk............kTTk
+kTTk............kTTk
+kTTTTTTTTTTTTTTTTTTk
+.kkTTTTTTTTTTTTTTkk.
+...kTTTTTTTTTTTTk...
+...kTTTTTTTTTTTTk...
+...kTTTTTTTTTTTTk...
+...ktTTTTTTTTTTtk...
+...kttttttttttttk...
+...kkkJJJJJJkkk.....
+
+# The paint pose's forearm, hand, brush and stroke: the brush moves one cell a
+# frame along the canvas and leaves the stroke behind it, holds at its end, lifts, jumps
+# back over the start (where the stroke clears), and touches down. Body and head stay still.
+part paint-arm
+fps 4
+grid base 0 0
+............
+RRRRg.......
+.....Nkkkkkk
+.....kSSTTTT
+.....kSSkkkk
+......kk....
+
+frame
+____________
+____Rg______
+_____.N_____
+_____.k_S___
+_____.k_S___
+______._k___
+
+frame
+____________
+_____Rg_____
+______.N____
+______.k_S__
+______.k_S__
+_______._k__
+
+frame
+____________
+______Rg____
+_______.N___
+_______.k_S_
+_______.k_S_
+________._k_
+
+frame
+____________
+____________
+____________
+____________
+____________
+____________
+
+frame
+____________
+____________
+____________
+____________
+____________
+____________
+
+frame
+_______g____
+_______.Nkkk
+________kSST
+___________k
+________.kk.
+_________.._
+
+frame
+_g_____.____
+..Nkkkkkk___
+__kSSTTTTTT_
+__kSSkkk_kk_
+___kk____.._
+____________
+
+frame
+____________
+____________
+____________
+____________
+____________
+____________
+
+frame
+_.__________
+Rg..........
+__Nkkkkkkkkk
+_____TTTTTTT
+__kSSkkkkkkk
+___kk_______
+
+frame
+____________
+_Rg_________
+__.N________
+__.k_S______
+__.k_S______
+___._k______
+
+frame
+____________
+__Rg________
+___.N_______
+___.k_S_____
+___.k_S_____
+____._k_____
+
+part chair
+grid base 0 0
+.kkkkkkkkkkkkkk.
+kGGGGGGGGGGGGGGk
+kGGGGGGGGGGGGGGk
+kGGGGGGGGGGGGGGk
+kGGGGGGGGGGGGGGk
+kGGGGGGGGGGGGGGk
+kGGGGGGGGGGGGGGk
+kGGGGGGGGGGGGGGk
+kGGGGGGGGGGGGGGk
+kGGGGGGGGGGGGGGk
+kGGGGGGGGGGGGGGk
+kGGGGGGGGGGGGGGk
+kGGGGGGGGGGGGGGk
+kGGGGGGGGGGGGGGk
+kkkkkkkkkkkkkkkk
+kGGGGGGGGGGGGGGk
+kkkkkkkkkkkkkkkk
+.......kk.......
+.......kk.......
+.......kk.......
+..kkkkkkkkkkkk..
+..kGk..kk..kGk..
+...k........k...
+
+part mini
+grid base 0 0
+.kkkkk.
+kHHHHHk
+kSESESk
+kSSSSSk
+.kTTTk.
+kTTTTTk
+kTTTTTk
+.kJkJk.
+.kk.kk.
+
+# Poses, one per thing an agent does.
+
+pose sleep
+head 11 4
+eyes closed
+use chair 8 7
+use torso-down 9 14
+use legs-sit 9 22
+@head
+letter 14 16
+effect zzz 22 0
+
+pose laptop
+head 10 4
+eyes down
+use chair 8 7
+use torso-front 9 14
+use legs-sit 9 22
+@head
+grid over 9 15
+.kkkkkkkkkkkk.
+.kwwwwwwwwwwk.
+.kwwwwwwwwwwk.
+.kwwwwWWwwwwk.
+.kwwwwWWwwwwk.
+.kwwwwwwwwwwk.
+.kwwwwwwwwwwk.
+kSSkggggggkSSk
+.kkkkkkkkkkkk.
+
+pose book
+head 10 4
+eyes down
+use chair 8 7
+use torso-front 9 14
+use legs-sit 9 22
+@head
+grid over 9 16
+.kkkkkkkkkkkk.
+kCCCCCkkCCCCCk
+kRRRRRQQRRRRRk
+kRRRRRQQRRRRRk
+kRRRRRQQRRRRRk
+SRRRRRQQRRRRRS
+kkkkkkkkkkkkkk
+
+pose write
+head 10 4
+eyes down
+use chair 8 7
+use torso-front 9 14
+@head
+grid over 3 15
+..............kkkk...Yk...
+.............kSSSk..kYk...
+.......kkkkkkkSSk..kYk....
+......kCCCCCCCkk..kSSk....
+kkkkkkkkkkkkkkkkkkkkkkkkkk
+kNNNNNNNNNNNNNNNNNNNNNNNNk
+kkkkkkkkkkkkkkkkkkkkkkkkkk
+.knnnnnnnnnnnnnnnnnnnnnnk.
+.knnnnnnnnnnnnnnnnnnnnnnk.
+.knnnnnnnnnnnnnnnnnnnnnnk.
+.knnnnnnnnnnnnnnnnnnnnnnk.
+.knnnnnnnnnnnnnnnnnnnnnnk.
+.knnnnnnnnnnnnnnnnnnnnnnk.
+.kkkkkkkkkkkkkkkkkkkkkkkk.
+
+# Making art (the `art` activity): at an easel with a small landscape, painting a red
+# stroke on the canvas's bare part, a palette in the other hand. Its torso is
+# torso-point-left without the forearm, which `paint-arm` draws, so the arm can move.
+pose paint
+head 15 3
+eyes open
+grid base 0 4
+kkkkkkkkkkkk
+kUUUUUUUYYUk
+kUUUUUUYYYYk
+kUUUUUUUYYUk
+kUUUUUUUUUUk
+kUUVVUUUUUUk
+kUVVVVUUVVUk
+kVVVVVVVVVVk
+kVVVVVVVVVVk
+kCCCCCCCCCCk
+kCCCCCCCCCCk
+kCCCCCCCCCCk
+kCCCCCCCCCCk
+kkkkkkkkkkkk
+knnnnnnnnnnk
+kkkkkkkkkkkk
+.knk....knk.
+.knk....knk.
+.knk....knk.
+.knk....knk.
+knk......knk
+knk......knk
+kkk......kkk
+
+grid base 7 13
+.......kkTTTTTTTTkk.
+.......TTTTTTTTTTTTk
+.......TTTkTTTTTkTTk
+.......kkTkTTTTTkTTk
+........kTkTTTTTkTTk
+........kTktTTTtkSSk
+........kTkttttkkSSk
+.........kkkJJJJJkkk
+
+use paint-arm 2 12
+use legs-stand 14 21
+@head
+letter 19 15
+grid over 26 17
+.kkkkk
+kNRNYk
+kNNNUk
+kVNNNk
+.kkkk.
+
+pose search
+head 10 3
+eyes open
+use torso-raise-right 9 5
+use legs-stand 9 21
+@head
+grid over 20 0
+...kkkkk...
+..kGGGGGk..
+.kGUUUUuGk.
+.kGUWUUuGk.
+.kGUUUUuGk.
+.kGuuuuuGk.
+..kGGGGGk..
+...kkkkkNk.
+.......kNk.
+.......kNk.
+
+letter 14 15
+
+pose fetch
+head 10 3
+eyes open
+use torso-hands-face 7 7
+use legs-stand 9 21
+@head
+grid over 10 7
+.kkkk..kkkk.
+kGUuGkkGUuGk
+kGuUGkkGuUGk
+.kkkk..kkkk.
+
+letter 14 15
+
+pose think
+head 10 3
+eyes up
+use torso-down 9 13
+use legs-stand 9 21
+@head
+letter 14 15
+effect dots 21 0
+
+pose talk
+head 10 3
+eyes open
+use torso-point-left 2 13
+use legs-stand 9 21
+@head
+letter 14 15
+effect speech 22 0
+
+pose ask
+head 10 3
+eyes open
+use torso-raise-right 9 5
+use legs-stand 9 21
+@head
+letter 14 15
+effect question 25 2
+
+pose stop
+head 10 3
+eyes open
+use torso-raise-both 7 5
+use legs-stand 9 21
+@head
+letter 14 15
+effect bang 26 8
+
+pose tablet
+head 10 3
+eyes down
+use torso-front 9 13
+use legs-stand 9 21
+@head
+grid over 10 15
+kkkkkkkkkkkk
+kGGGGGGGGGGk
+kGUUUUUUUUGk
+SGUuUUUUUUGS
+SGUUUUUuUUGS
+kGUUUUUUUUGk
+kGGGGGGGGGGk
+kkkkkkkkkkkk
+
+pose plane
+head 10 3
+eyes open
+use torso-raise-right 9 5
+use legs-stand 9 21
+@head
+letter 14 15
+grid over 24 1
+k.......
+kWk.....
+kWWWk...
+kwWWWWk.
+kwwWk...
+kwk.....
+k.......
+
+pose helper
+head 10 3
+eyes open
+use torso-down 9 13
+use legs-stand 9 21
+use mini 24 18
+@head
+letter 14 15
+
+pose oops
+head 10 3
+eyes open
+use torso-down 9 13
+use legs-stand 9 21
+@head
+letter 14 15
+effect drop 22 4
+
+pose empty
+head none
+use chair 8 7
+
+# The break room at the end of the strip (PlasmaLLM's companion protocol 19), not an
+# activity's pose: a couch, a picture on the wall, a mug on a side table.
+pose room
+head none
+grid base 0 0
+................................
+................................
+......nnnnnnnnnn................
+......nUUUUUUUUn................
+......nUUUVUUYUn................
+......nUUVVVUUUn................
+......nVVVVVVVVn................
+......nVVVVVVVVn................
+......nnnnnnnnnn................
+................................
+...kkkkkkkkkkkkkkkkk......w.....
+..kUUUUUUUUUUUUUUUUUk......w....
+..kuuuuuuuupuuuuuuuuk.....w.....
+..kuuuuuuuupuuuuuuuuk......w....
+.kkkkuuuuuupuuuuuukkkk..........
+kUUUkuuuuuupuuuuuukUUUk..kkkkk..
+kuuukuuuuuupuuuuuukuuuk..kRRQkkk
+kuuukuuuuuupuuuuuukuuuk..kRRQk.k
+kuuukuuuuuupuuuuuukuuuk..kRRQkkk
+kuuukkkkkkkkkkkkkkkuuuk..kQQQk..
+kuuukUUUUUUkUUUUUUkuuukkkkkkkkkk
+kuuukuuuuuukuuuuuukuuukkNNNNNNNk
+kuuukuuuuuukuuuuuukuuukkkkkkkkkk
+kkkkkkkkkkkkkkkkkkkkkkk.n.....n.
+kkPPPPPPPPPPPPPPPPPPPkk.n.....n.
+.kpppppppppppppppppppk..n.....n.
+.kkkkkkkkkkkkkkkkkkkkk..n.....n.
+..nn...............nn...n.....n.
+..nn...............nn...n.....n.
+................................
+................................
+................................
+
+# Bubbles and signs.
+
+# Asleep: nothing, then the small z, then the big Z too, held a moment.
+sign zzz
+fps 1
+grid front 0 0
+.....ZZZZ
+.......Z.
+......Z..
+.....ZZZZ
+.........
+ZZZ......
+..Z......
+.Z.......
+ZZZ......
+
+frame
+_________
+_________
+_________
+_________
+_________
+_________
+_________
+_________
+_________
+
+frame
+.........
+.........
+.........
+.........
+.........
+.........
+.........
+.........
+.........
+
+frame
+_________
+_________
+_________
+_________
+_________
+ZZZ______
+__Z______
+_Z_______
+ZZZ______
+
+# Thinking: one dot, two, three, over and over.
+sign dots
+fps 2
+grid front 0 0
+..kkkkkkk..
+.kWWWWWWWk.
+kWWWWWWWWWk
+kWWkWkWkWWk
+kWWWWWWWWWk
+.kWWWWWWWk.
+..kkkkkkk..
+.kWk.......
+..k........
+
+frame
+___________
+___________
+___________
+_____W_W___
+___________
+___________
+___________
+___________
+___________
+
+frame
+___________
+___________
+___________
+_____k_____
+___________
+___________
+___________
+___________
+___________
+
+sign speech
+grid front 0 0
+.kkkkkkkk.
+kWWWWWWWWk
+kWggggggWk
+kWWWWWWWWk
+kWggggWWWk
+kWWWWWWWWk
+.kkWkkkkk.
+..kk......
+
+sign question
+grid front 0 0
+.kkkkk.
+kWuuuWk
+kWWWuWk
+kWWuuWk
+kWWWWWk
+kWWuWWk
+.kkkkk.
+
+sign bang
+grid front 0 0
+.kkk.
+kWRWk
+kWRWk
+kWRWk
+kWWWk
+kWRWk
+.kkk.
+
+sign drop
+grid front 0 0
+..k..
+.kUk.
+.kUk.
+kUWUk
+kUUUk
+.kkk.
+
+# The letter on the shirt, 3 x 5.
+
+glyph A
+.#.
+#.#
+###
+#.#
+#.#
+
+glyph B
+##.
+#.#
+##.
+#.#
+##.
+
+glyph C
+.##
+#..
+#..
+#..
+.##
+
+glyph D
+##.
+#.#
+#.#
+#.#
+##.
+
+glyph E
+###
+#..
+##.
+#..
+###
+
+glyph F
+###
+#..
+##.
+#..
+#..
+
+glyph G
+.##
+#..
+#.#
+#.#
+.##
+
+glyph H
+#.#
+#.#
+###
+#.#
+#.#
+
+glyph I
+###
+.#.
+.#.
+.#.
+###
+
+glyph J
+..#
+..#
+..#
+#.#
+.#.
+
+glyph K
+#.#
+#.#
+##.
+#.#
+#.#
+
+glyph L
+#..
+#..
+#..
+#..
+###
+
+glyph M
+#.#
+###
+###
+#.#
+#.#
+
+glyph N
+##.
+#.#
+#.#
+#.#
+#.#
+
+glyph O
+.#.
+#.#
+#.#
+#.#
+.#.
+
+glyph P
+##.
+#.#
+##.
+#..
+#..
+
+glyph Q
+.#.
+#.#
+#.#
+##.
+.##
+
+glyph R
+##.
+#.#
+##.
+#.#
+#.#
+
+glyph S
+.##
+#..
+.#.
+..#
+##.
+
+glyph T
+###
+.#.
+.#.
+.#.
+.#.
+
+glyph U
+#.#
+#.#
+#.#
+#.#
+###
+
+glyph V
+#.#
+#.#
+#.#
+#.#
+.#.
+
+glyph W
+#.#
+#.#
+###
+###
+#.#
+
+glyph X
+#.#
+#.#
+.#.
+#.#
+#.#
+
+glyph Y
+#.#
+#.#
+.#.
+.#.
+.#.
+
+glyph Z
+###
+..#
+.#.
+#..
+###
+
+glyph 0
+###
+#.#
+#.#
+#.#
+###
+
+glyph 1
+.#.
+##.
+.#.
+.#.
+###
+
+glyph 2
+##.
+..#
+.#.
+#..
+###
+
+glyph 3
+##.
+..#
+.#.
+..#
+##.
+
+glyph 4
+#.#
+#.#
+###
+..#
+..#
+
+glyph 5
+###
+#..
+##.
+..#
+##.
+
+glyph 6
+.##
+#..
+###
+#.#
+###
+
+glyph 7
+###
+..#
+.#.
+.#.
+.#.
+
+glyph 8
+###
+#.#
+###
+#.#
+###
+
+glyph 9
+###
+#.#
+###
+..#
+##.
