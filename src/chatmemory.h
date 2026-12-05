@@ -23,6 +23,8 @@ public:
     static void forgetLastChat(const QString &folder, const QString &sessionId, const QString &agent = {});
 
     static QStringList bookmarks(const QString &folder);
+    // Every folder something is kept for: the projects the app has known.
+    static QStringList folders();
 
     // A per-folder choice, e.g. "agentTerminal"; empty when none. Setting an
     // empty value forgets it.

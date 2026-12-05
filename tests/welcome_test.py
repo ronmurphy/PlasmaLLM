@@ -168,13 +168,17 @@ def first_run(stage, alpha, log):
 
     print("An agent without systemPrompt (as Antigravity): the app's instructions with the chat's first message")
     sessions = json.load(open(os.path.join(stage, "store.json")))["sessions"]
-    sent = [u["content"]["text"] for u in sessions[opened["sessionId"]]["updates"]
-            if u.get("sessionUpdate") == "user_message_chunk" and u["content"].get("text", "").startswith("<system-reminder>")]
+    # The journal's first-entry ask (journal_test.py) is a reminder of its own.
+    def instructions(session_id):
+        return [u["content"]["text"] for u in sessions[session_id]["updates"]
+                if u.get("sessionUpdate") == "user_message_chunk" and u["content"].get("text", "").startswith("<system-reminder>")
+                and "this project has no journal yet" not in u["content"]["text"]]
+
+    sent = instructions(opened["sessionId"])
     check(len(sent) == 1 and "You are running inside Plasma LLM" in sent[0] and "TASKLIST.md" in sent[0]
           and sent[0].rstrip().endswith("</system-reminder>"), "it got them once, the guide and the to-do list, in a reminder block",
           [s[:200] for s in sent])
-    check(not any(u["content"].get("text", "").startswith("<system-reminder>") for u in sessions[sid]["updates"]
-                  if u.get("sessionUpdate") == "user_message_chunk"), "an agent that takes systemPrompt doesn't")
+    check(not instructions(sid), "an agent that takes systemPrompt doesn't")
     said, _ = history(phone, opened["sessionId"], alpha)
     check("system-reminder" not in said and "busy 0.2" in said, "the chat and devices show the message without them", said[:300])
     # Its agent titles chats by the whole first message, cut short (the instructions in it, unclosed).

@@ -1050,6 +1050,7 @@ private:
     // journal existed; or "". Its ChatMemory key (per agent and folder).
     QString journalNews();
     QString journalNewsKey() const;
+    QString journalStart();
     void extraPathsTool(int callId, const QJsonObject &arguments);
     // code_map: what the project's code defines where and who uses it (src/codemap/).
     void codeMapTool(int callId, const QJsonObject &arguments);
@@ -1428,6 +1429,7 @@ private:
     bool m_journalDue = false;
     bool m_journalReminded = false;
     bool m_journalCheckDue = false;
+    bool m_journalStartChecked = false; // this chat's first message looked for the project's journal
     bool m_journalBackDue = false;
     bool m_journalSteering = false; // the entry on its way into the turn
 

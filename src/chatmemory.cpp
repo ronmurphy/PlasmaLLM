@@ -208,6 +208,11 @@ void ChatMemory::setAgentOption(const QString &folder, const QString &agent, con
     save(root);
 }
 
+QStringList ChatMemory::folders()
+{
+    return load().value(u"folders").toObject().keys();
+}
+
 QStringList ChatMemory::bookmarks(const QString &folder)
 {
     QStringList out;

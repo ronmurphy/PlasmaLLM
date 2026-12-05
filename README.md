@@ -101,7 +101,11 @@ changes.
     the project; the hash is the repository's first commit's, so its
     worktrees and clones share one, and a moved or renamed project keeps
     it; the path's without git or before the first commit, and that
-    journal carries on after it), taking out emails, keys, the home
+    journal carries on after it. Each journal records its project's
+    folder in `folders.txt`, so a rewritten history, with a new first
+    commit, still finds it and renames it, when the old commits are still
+    in the repository; a different project made in the same folder starts
+    its own, and the other journal is kept as it was), taking out emails, keys, the home
     folder's path, the computer's user name and git's `user.name`, the
     global one and the repository's own (the whole name and each of its
     words of 3 letters or more, in any case; a word that's also an
@@ -118,6 +122,14 @@ changes.
     before the app's own compaction, if one is due; none after the plan's
     warning, as it would spend what's left of the plan). An agent toured
     before the journal existed is told of it once, with the next message.
+    In a project with no journal yet, the agent is asked with the chat's
+    first message to write the first entry: what the project is, how it's
+    built and checked, and where things stand (once for each agent and
+    journal, when Settings → Agents → "Give an agent new to a project a
+    short tour" is on; the journal's folder is made with that entry). The
+    chat says when a journal was found by its folder, or another
+    project's set aside. Once a run, the journals of every project the
+    app has known record their folders.
     `journal_read` gives the newest entries or those with given words, of
     this project or every project's journal.
   - `context_check` and `week_check`: how full the chat is and how far from
@@ -1144,7 +1156,13 @@ agent toured before the journal is told of it once; the computer's user
 name and git's `user.name` (made-up ones, the global and the repository's
 own, whole and word by word, an everyday word only as a name) are taken
 out; a journal begun before a repository's first commit carries on
-after it, renamed by the commit.
+after it, renamed by the commit; in a project with no journal the agent
+is asked once for the first entry (the folder made with it, recording
+the project's folder in `folders.txt`; every known project's journal
+records its folder at the start too); after the history is rewritten (a
+new first commit, the old one kept), the journal is found by that
+record; and a different project made in the same folder starts its own,
+the other journal kept as it was.
 
 `tests/prompt_cache_test.py` tests the prompt cache: from a transcript
 written as Claude Code writes it, the meter under the pixel person

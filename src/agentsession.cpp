@@ -1232,7 +1232,7 @@ void AgentSession::resetSessionState()
     m_modelSwitching = false;
     m_afterSwitch = nullptr;
     m_switchNews.clear();
-    m_journalDue = m_journalReminded = m_journalCheckDue = m_journalBackDue = false;
+    m_journalDue = m_journalReminded = m_journalCheckDue = m_journalBackDue = m_journalStartChecked = false;
     // Each chat's agent hears of its usage once per crossing.
     m_contextWarned = m_contextWarningDue = false;
     m_planWarned.clear();
@@ -2534,6 +2534,9 @@ void AgentSession::dispatchPrompt(const QJsonArray &blocks, bool byApp, bool qui
             sent.append(QJsonObject{{u"type"_s, u"text"_s}, {u"text"_s, news}});
         }
         if (const QString line = journalNews(); !line.isEmpty()) {
+            sent.append(QJsonObject{{u"type"_s, u"text"_s}, {u"text"_s, line}});
+        }
+        if (const QString line = journalStart(); !line.isEmpty()) {
             sent.append(QJsonObject{{u"type"_s, u"text"_s}, {u"text"_s, line}});
         }
         if (m_lastChatRecapDue) {

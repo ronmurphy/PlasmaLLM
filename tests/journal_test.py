@@ -13,8 +13,14 @@ back, into the running turn when Claude compacted by itself; a new chat in
 a worktree of the project (sharing its journal, keyed by the first commit,
 so a renamed one carries on) starts with the journal's newest entry, though
 no transcript is there; an agent toured before the journal existed is told
-of it once; a message typed during the turn goes before the reminder; and a
-journal begun before a repository's first commit carries on after it.
+of it once; a message typed during the turn goes before the reminder; a
+journal begun before a repository's first commit carries on after it; in a
+project with no journal the agent is asked once for the first entry (the
+folder is made with it), and the journal records the project's folder
+(folders.txt; every known project's at the start too), so it carries on
+after the history is rewritten (a new first commit, the old one kept); and
+a different project made in the same folder starts its own, the other
+journal left as it was.
 
     python3 tests/journal_test.py            (after building)
 
@@ -48,6 +54,7 @@ USER = "quillon"  # the computer's user name, as the app is told
 GIT_NAME = "Perrin Ashby McMoltrane"  # git's user.name in the test's own home: made up
 LOCAL_NAME = "Rose Halvorsk"  # alpha's own user.name, made up, with an everyday word in it
 NEWEST = "The newest entry from another tab"
+START = "this project has no journal yet. When this first piece of work is done, start it"
 
 
 def init_params():
@@ -55,7 +62,7 @@ def init_params():
             "_meta": {"plasmallm": {"protocol": 22}}}
 
 
-def start_app(stage, name, cwd, welcome=False, steering=True):
+def start_app(stage, name, cwd, welcome=False, steering=True, welcome_offscreen=False):
     config = os.path.join(stage, name + ".conf")
     with open(config, "w") as f:
         f.write(f"[%General]\nphoneAccess=true\nphonePort={PORT}\nautoStart=true\nshowAnimations=false\nresumeLastChat=false\n"
@@ -66,7 +73,8 @@ def start_app(stage, name, cwd, welcome=False, steering=True):
                MOCK_COMPACT_FILE=os.path.join(stage, "compacts.txt"),
                PLASMALLM_TMUX_COMMAND=f"{sys.executable} {os.path.join(pt.ROOT, 'tests', 'fake_tmux.py')}",
                PLASMALLM_TAILSCALE_COMMAND=f"{sys.executable} {os.path.join(pt.ROOT, 'tests', 'fake_tailscale.py')}",
-               QT_QPA_PLATFORM="offscreen", QT_FORCE_STDERR_LOGGING="1", USER=USER, MOCK_NO_STEERING="" if steering else cwd)
+               QT_QPA_PLATFORM="offscreen", QT_FORCE_STDERR_LOGGING="1", USER=USER, MOCK_NO_STEERING="" if steering else cwd,
+               PLASMALLM_WELCOME="1" if welcome_offscreen else "")
     env.pop("CLAUDE_CODE_AUTO_COMPACT_WINDOW", None)
     log = os.path.join(stage, name + ".log")
     app = subprocess.Popen([pt.PREVIEW, "--config", config, "--verbose", "--command", MOCK, "--cwd", cwd],
@@ -372,16 +380,122 @@ def first_commit_run(stage, gamma, log):
           answer(phone, "journal_read")[:200])
 
 
+def journal_dir(stage, name, folder):
+    return os.path.join(stage, "data", "plasmallm", "journal", name + "-" + first_commit(folder))
+
+
+def recorded(journal):
+    try:
+        with open(os.path.join(journal, "folders.txt")) as f:
+            return [line.strip() for line in f if line.strip() and not line.startswith("#")]
+    except FileNotFoundError:
+        return []
+
+
+def start_run(stage, delta, log):
+    wait_for_log(log, "phone access: Listening on laptop:%d" % PORT)
+    phone = Phone(OWN_PHONE, "phone")
+    sid = phone.request("initialize", init_params())["_meta"]["plasmallm"]["sessionId"]
+
+    print("A project with no journal: the agent is asked for the first entry")
+    prompt(phone, sid, "context 1000")
+    asked = [t for t in user_texts(stage, sid) if START in t]
+    check(len(asked) == 1 and asked[0].startswith("<system-reminder>") and "how it's built and checked" in asked[0],
+          "with the chat's first message, in a reminder block", asked)
+    journal = journal_dir(stage, "delta", delta)
+    check(not os.path.exists(journal), "no folder is made before the entry", os.listdir(os.path.dirname(journal)))
+    check("This project has no journal yet: asked the agent for its first entry." in transcript(log), "the chat says so",
+          transcript(log)[-600:])
+    with open(chats_json(stage)) as f:
+        told = json.load(f)["folders"].get(delta, {})
+    check(told.get("journalAsked:claude-acp") == os.path.basename(journal), "remembered for that folder, agent and journal", told)
+    prompt(phone, sid, "context 2000")
+    check(len([t for t in user_texts(stage, sid) if START in t]) == 1, "asked once in a chat")
+    prompt(phone, sid, "tool journal_write " + json.dumps({"text": "First entry: delta's store."}))
+    check(answer(phone, "journal_write").startswith("Written in delta's journal"), "the first entry is written",
+          answer(phone, "journal_write"))
+    check(recorded(journal) == [delta], "and the journal records the project's folder", recorded(journal))
+
+    print("Every known project's journal records its folder, once a run")
+    alpha_journal = glob.glob(os.path.join(stage, "data", "plasmallm", "journal", "renamed-*"))[0]
+    deadline = time.time() + 10
+    while recorded(alpha_journal) != [os.path.join(stage, "alpha")] and time.time() < deadline:
+        time.sleep(0.2)
+    check(recorded(alpha_journal) == [os.path.join(stage, "alpha")], "alpha's, though its tab isn't open (its main folder)",
+          recorded(alpha_journal))
+
+
+def rewritten_run(stage, delta, old, log):
+    wait_for_log(log, "phone access: Listening on laptop:%d" % PORT)
+    phone = Phone(OWN_PHONE, "phone")
+    sid = phone.request("initialize", init_params())["_meta"]["plasmallm"]["sessionId"]
+
+    print("After the history is rewritten, the journal is found by its record")
+    prompt(phone, sid, "context 1000")
+    said = user_texts(stage, sid)
+    check(any("First entry: delta's store." in t for t in said), "a new chat gets the entry from before the rewrite",
+          [t[:80] for t in said])
+    check(not any(START in t for t in said), "and isn't asked for a first entry")
+    check("Found this project's journal by its folder" in transcript(log), "the chat says so", transcript(log)[-600:])
+    journal = journal_dir(stage, "delta", delta)
+    check(os.path.isdir(journal) and not os.path.exists(old), "the journal is renamed by the new first commit",
+          os.listdir(os.path.dirname(journal)))
+    check(recorded(journal) == [delta], "with its record", recorded(journal))
+    prompt(phone, sid, "tool journal_write " + json.dumps({"text": "After the rewrite."}))
+    files = glob.glob(os.path.join(journal, "*.md"))
+    written = open(files[0]).read() if files else ""
+    check(len(files) == 1 and "First entry: delta's store." in written and "After the rewrite." in written,
+          "and both entries are in one journal", (files, written[-300:]))
+
+
+def write_run(stage, folder, text, log):
+    wait_for_log(log, "phone access: Listening on laptop:%d" % PORT)
+    phone = Phone(OWN_PHONE, "phone")
+    sid = phone.request("initialize", init_params())["_meta"]["plasmallm"]["sessionId"]
+    prompt(phone, sid, "tool journal_write " + json.dumps({"text": text}))
+    check(answer(phone, "journal_write").startswith("Written in "), "written", answer(phone, "journal_write"))
+    return sid
+
+
+def replaced_run(stage, eps, old, log):
+    wait_for_log(log, "phone access: Listening on laptop:%d" % PORT)
+    phone = Phone(OWN_PHONE, "phone")
+    sid = phone.request("initialize", init_params())["_meta"]["plasmallm"]["sessionId"]
+
+    print("Another project made in the same folder starts its own journal")
+    prompt(phone, sid, "context 1000")
+    said = user_texts(stage, sid)
+    check(not any("The old project's entry." in t for t in said), "the other project's entries aren't handed to it",
+          [t[:80] for t in said])
+    check(len([t for t in said if START in t]) == 1, "its agent is asked for a first entry: a new journal")
+    check("This folder had another project's journal (eps-" in transcript(log), "the chat says so", transcript(log)[-600:])
+    files = glob.glob(os.path.join(old, "*.md"))
+    check(len(files) == 1 and "The old project's entry." in open(files[0]).read(), "the other journal is kept as it was", files)
+    check(recorded(old) == [], "without this folder in its record", recorded(old))
+    prompt(phone, sid, "tool journal_write " + json.dumps({"text": "The new project's entry."}))
+    journal = journal_dir(stage, "eps", eps)
+    files = glob.glob(os.path.join(journal, "*.md"))
+    written = open(files[0]).read() if files else ""
+    check(journal != old and len(files) == 1 and "The new project's entry." in written and "old project" not in written,
+          "the new project's entry goes to its own journal", (journal, files))
+    check(recorded(journal) == [eps], "which records the folder", recorded(journal))
+
+
 def main():
     if not os.path.exists(pt.PREVIEW):
         sys.exit(f"Build first: {pt.PREVIEW} is missing")
     stage = tempfile.mkdtemp(prefix="plasmallm-journal-")
     alpha, tree, gamma = os.path.join(stage, "alpha"), os.path.join(stage, "alpha-wt"), os.path.join(stage, "gamma")
-    for folder in (alpha, gamma, os.path.join(stage, "claude"), os.path.join(stage, "config", "plasmallm")):
+    delta, eps = os.path.join(stage, "delta"), os.path.join(stage, "eps")
+    for folder in (alpha, gamma, delta, eps, os.path.join(stage, "claude"), os.path.join(stage, "config", "plasmallm")):
         os.makedirs(folder)
     with open(os.path.join(stage, ".gitconfig"), "w") as f:
         f.write(f"[user]\n\tname = {GIT_NAME}\n")
     git("init", "-q", "-b", "main", cwd=gamma)
+    git("init", "-q", "-b", "main", cwd=delta)
+    git("commit", "-q", "--allow-empty", "-m", "start", cwd=delta)
+    git("init", "-q", "-b", "main", cwd=eps)
+    git("commit", "-q", "--allow-empty", "-m", "old project", cwd=eps)
     git("init", "-q", "-b", "main", cwd=alpha)
     git("config", "user.name", LOCAL_NAME, cwd=alpha)
     with open(os.path.join(alpha, "README.md"), "w") as f:
@@ -418,7 +532,42 @@ def main():
             first_commit_run(stage, gamma, log)
         finally:
             stop_app(app)
-        for name in ("first", "worktree", "fresh"):
+        print("A chat in delta, a project with no journal yet; alpha's journal without its record")
+        os.remove(os.path.join(glob.glob(os.path.join(stage, "data", "plasmallm", "journal", "renamed-*"))[0], "folders.txt"))
+        app, log = start_app(stage, "start", delta, welcome=True, welcome_offscreen=True)
+        try:
+            start_run(stage, delta, log)
+        finally:
+            stop_app(app)
+        print("delta's history rewritten: a new first commit")
+        old = journal_dir(stage, "delta", delta)
+        git("checkout", "-q", "--orphan", "fresh", cwd=delta)
+        git("commit", "-q", "--allow-empty", "-m", "again", cwd=delta)
+        git("branch", "-q", "-D", "main", cwd=delta)
+        git("branch", "-q", "-m", "main", cwd=delta)
+        check(journal_dir(stage, "delta", delta) != old, "the first commit changed")
+        app, log = start_app(stage, "rewritten", delta, welcome=True, welcome_offscreen=True)
+        try:
+            rewritten_run(stage, delta, old, log)
+        finally:
+            stop_app(app)
+        print("A chat in eps, then another project made in its folder")
+        app, log = start_app(stage, "eps", eps, welcome=True, welcome_offscreen=True)
+        try:
+            write_run(stage, eps, "The old project's entry.", log)
+        finally:
+            stop_app(app)
+        old = journal_dir(stage, "eps", eps)
+        shutil.rmtree(os.path.join(eps, ".git"))
+        git("init", "-q", "-b", "main", cwd=eps)
+        git("commit", "-q", "--allow-empty", "-m", "new project", cwd=eps)
+        check(journal_dir(stage, "eps", eps) != old, "a new first commit, the old one gone")
+        app, log = start_app(stage, "replaced", eps, welcome=True, welcome_offscreen=True)
+        try:
+            replaced_run(stage, eps, old, log)
+        finally:
+            stop_app(app)
+        for name in ("first", "worktree", "fresh", "start", "rewritten", "eps", "replaced"):
             with open(os.path.join(stage, name + ".log"), errors="replace") as f:
                 errors = [line for line in f.read().splitlines() if re.search(r"TypeError|ReferenceError|qml:.*[Ee]rror|\.qml:\d+", line)]
             check(not errors, f"no QML errors ({name} run)", errors[:5])

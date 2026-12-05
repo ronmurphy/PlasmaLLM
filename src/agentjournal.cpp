@@ -19,6 +19,7 @@
 #include <QDateTime>
 #include <QJsonArray>
 #include <QFileInfo>
+#include <QGuiApplication>
 #include <QPointer>
 #include <QThreadPool>
 #include <QTimer>
@@ -76,6 +77,7 @@ void AgentSession::journalTool(int callId, const QString &tool, const QJsonObjec
             return;
         }
         m_journalDue = false;
+        Journal::record(cwd); // its folder, for a rewritten history
         Journal::Notifier::instance()->written();
         const QString path = FileUtils().displayPath(folder + u'/' + entry.day + u".md"_s);
         appendLog(u"The agent wrote in the journal: %1, %2"_s.arg(path, entry.time));
@@ -286,6 +288,54 @@ QString AgentSession::journalNews()
            "back to this chat after a compaction and to the next new chat here: use it for that, not a notes file of your own, "
            "when the app's warning asks, after a piece of work, or when the user asks you to save where you are. journal_read "
            "reads it, or every project's journal.\n</system-reminder>"_s;
+}
+
+QString AgentSession::journalStart()
+{
+    // With a chat's first message, for any agent: what the app did to find
+    // the project's journal (found by its folder, or another project's set
+    // aside), and in a project with no journal yet, the agent asked for the
+    // first entry, once for each agent and journal, so the next chats here
+    // start from what it learned. Not in a test window (offscreen) unless
+    // asked for: its journals would be its own.
+    if (std::exchange(m_journalStartChecked, true) || m_replaying
+        || (QGuiApplication::platformName() == u"offscreen"_s && qEnvironmentVariable("PLASMALLM_WELCOME") != u"1"_s)) {
+        return {};
+    }
+    // Once a run: the journals of every project the app has known record
+    // their folders, so a history rewritten while its tab is closed still
+    // finds its journal.
+    static bool recorded = false;
+    if (!std::exchange(recorded, true)) {
+        QThreadPool::globalInstance()->start([folders = ChatMemory::folders()] {
+            for (const QString &folder : folders) {
+                if (QFileInfo(folder).isDir()) {
+                    Journal::folderFor(folder);
+                }
+            }
+        });
+    }
+    const QString cwd = effectiveCwd();
+    const QString folder = Journal::folderFor(cwd);
+    if (const QString news = Journal::takeNews(cwd); !news.isEmpty()) {
+        m_chat->appendNotice(u"info"_s, news);
+        appendLog(news);
+    }
+    if (!m_welcomeAgents || !journalOffered() || Journal::newest(folder)) {
+        return {};
+    }
+    const QString key = u"journalAsked:"_s + (m_agentId.isEmpty() ? u"claude-acp"_s : m_agentId);
+    const QString journal = QFileInfo(folder).fileName();
+    if (ChatMemory::folderValue(cwd, key) == journal) {
+        return {};
+    }
+    ChatMemory::setFolderValue(cwd, key, journal);
+    m_chat->appendNotice(u"info"_s, u"This project has no journal yet: asked the agent for its first entry."_s);
+    appendLog(u"The project has no journal yet: asked the agent for its first entry (%1)"_s.arg(FileUtils().displayPath(folder)));
+    return u"<system-reminder>\nFrom Plasma LLM, sent automatically, once, not the user's message: this project has no journal "
+           "yet. When this first piece of work is done, start it: write the first entry with journal_write, in a few lines: "
+           "what the project is, how it's built and checked, and where things stand. Plasma LLM hands the newest entries back "
+           "to this chat after a compaction and to the next new chat here.\n</system-reminder>"_s;
 }
 
 QVariantMap AgentSession::journalEntries(const QString &query, bool all, int limit)

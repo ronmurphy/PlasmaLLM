@@ -40,8 +40,17 @@ QString root();
 // The journal folder for a project folder, keyed by its repository's first
 // commit, so worktrees, clones and a moved or renamed project share one
 // (git processes the first time for a folder, a few milliseconds; kept
-// after); without git or a commit, by its path.
+// after); without git or a commit, by its path. A journal whose first commit
+// changed is found by the project folder it recorded (folders.txt) and
+// renamed, if its commits are still in the repository (a rewritten history);
+// if they aren't (another project made in the same folder), it's left as it
+// was and the project starts its own. Made by write(), not here.
 QString folderFor(const QString &cwd);
+// Records the project's folder in its journal, once the journal is there.
+void record(const QString &cwd);
+// What folderFor() did for this folder that the user should hear of (a
+// journal found by its record, or one set aside), once; empty if nothing.
+QString takeNews(const QString &cwd);
 // The project's name a journal folder stands for.
 QString projectOf(const QString &folder);
 // Every project's journal folder.

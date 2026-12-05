@@ -81,6 +81,147 @@ QString firstCommit(const QString &folder)
 }
 }
 
+namespace
+{
+// A journal's record of the project folders it belongs to (their main
+// worktrees), so it's found by them when the first commit no longer finds it:
+// a rewritten history, such as a fresh first commit before publishing.
+const QString FoldersFile = u"folders.txt"_s;
+
+QMutex &recordMutex()
+{
+    static QMutex mutex;
+    return mutex;
+}
+
+QString mainFolder(const QString &cwd)
+{
+    static QMutex mutex;
+    static QHash<QString, QString> known;
+    const QString folder = QDir::cleanPath(cwd);
+    {
+        const QMutexLocker lock(&mutex);
+        if (const auto it = known.constFind(folder); it != known.cend()) {
+            return *it;
+        }
+    }
+    // The main worktree, so a worktree's journal is the project's.
+    QString main = folder;
+    for (const Git::Worktree &tree : Git::worktrees(cwd)) {
+        if (tree.main && !tree.bare) {
+            main = QDir::cleanPath(tree.path);
+            break;
+        }
+    }
+    const QMutexLocker lock(&mutex);
+    known.insert(folder, main);
+    return main;
+}
+
+QStringList recordedFolders(const QString &journal)
+{
+    QFile file(journal + u'/' + FoldersFile);
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        return {};
+    }
+    QStringList folders;
+    for (const QString &line : QString::fromUtf8(file.readAll()).split(u'\n')) {
+        const QString folder = line.trimmed();
+        if (!folder.isEmpty() && !folder.startsWith(u'#')) {
+            folders << QDir::cleanPath(folder);
+        }
+    }
+    return folders;
+}
+
+QString recordHeader()
+{
+    return u"# The project folders this journal belongs to, one per line. Plasma LLM finds the journal by them when the "
+           "repository's first commit has changed (a rewritten history).\n"_s;
+}
+
+// Adds `project` to an existing journal's record.
+void remember(const QString &journal, const QString &project)
+{
+    const QMutexLocker lock(&recordMutex());
+    if (!QFileInfo(journal).isDir() || recordedFolders(journal).contains(project)) {
+        return;
+    }
+    QFile file(journal + u'/' + FoldersFile);
+    const bool fresh = !file.exists() || file.size() == 0;
+    if (file.open(QIODevice::Append | QIODevice::Text)) {
+        file.write(((fresh ? recordHeader() : QString()) + project + u'\n').toUtf8());
+    }
+}
+
+// Takes `project` out of a journal's record: another project is there now.
+void forget(const QString &journal, const QString &project)
+{
+    const QMutexLocker lock(&recordMutex());
+    QStringList folders = recordedFolders(journal);
+    if (folders.removeAll(project) == 0) {
+        return;
+    }
+    QSaveFile file(journal + u'/' + FoldersFile);
+    if (file.open(QIODevice::WriteOnly | QIODevice::Text)) {
+        file.write((recordHeader() + folders.join(u'\n') + (folders.isEmpty() ? QString() : u"\n"_s)).toUtf8());
+        file.commit();
+    }
+}
+
+// The journal that recorded `project`, if one did.
+QString recordedJournal(const QDir &dir, const QString &project)
+{
+    for (const QString &name : dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name)) {
+        if (recordedFolders(dir.filePath(name)).contains(project)) {
+            return dir.filePath(name);
+        }
+    }
+    return {};
+}
+
+// Whether the repository at `folder` still has the commit a journal is named
+// after: its old history is kept (a tag, a branch, the reflog), so it's the
+// same project with a new one. A different project made in the same folder
+// hasn't.
+bool hasCommit(const QString &folder, const QString &journal)
+{
+    static const QRegularExpression hashed(u"-([0-9a-f]{8})$"_s);
+    const QRegularExpressionMatch match = hashed.match(journal);
+    if (!match.hasMatch()) {
+        return false;
+    }
+    QProcess git;
+    git.setProgram(u"git"_s);
+    git.setArguments({u"-C"_s, folder, u"rev-parse"_s, u"-q"_s, u"--verify"_s, match.captured(1) + u"^{commit}"_s});
+    git.start(QIODevice::ReadOnly);
+    if (!git.waitForFinished(5000) || git.exitStatus() != QProcess::NormalExit) {
+        git.kill();
+        return false;
+    }
+    return git.exitCode() == 0;
+}
+
+// What folderFor() did that the user should hear of, by journal folder.
+QMutex &newsMutex()
+{
+    static QMutex mutex;
+    return mutex;
+}
+
+QHash<QString, QString> &news()
+{
+    static QHash<QString, QString> pending;
+    return pending;
+}
+
+void addNews(const QString &journal, const QString &text)
+{
+    const QMutexLocker lock(&newsMutex());
+    news().insert(journal, text);
+}
+}
+
 QString folderFor(const QString &cwd)
 {
     static QMutex mutex;
@@ -90,14 +231,7 @@ QString folderFor(const QString &cwd)
     if (const auto it = known.constFind(folder); it != known.cend()) {
         return *it;
     }
-    // Named after the main worktree, so a worktree's journal is the project's.
-    QString project = folder;
-    for (const Git::Worktree &tree : Git::worktrees(cwd)) {
-        if (tree.main && !tree.bare) {
-            project = QDir::cleanPath(tree.path);
-            break;
-        }
-    }
+    const QString project = mainFolder(cwd);
     QString name = QFileInfo(project).fileName();
     name.replace(QRegularExpression(u"[^A-Za-z0-9._ -]"_s), u"_"_s);
     if (name.isEmpty() || name.startsWith(u'.')) {
@@ -114,12 +248,44 @@ QString folderFor(const QString &cwd)
     const QDir dir(root());
     const QStringList same = dir.entryList({u"*-"_s + hash}, QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
     QString journal = same.isEmpty() ? root() + u'/' + name + u'-' + hash : dir.filePath(same.first());
-    // One begun before the first commit, by the path's hash, carries on.
-    if (same.isEmpty() && QFileInfo::exists(byPath) && !QDir().rename(byPath, journal)) {
-        journal = byPath;
+    if (same.isEmpty()) {
+        // One begun before the first commit (by the path's hash) carries on
+        // under the new name; so does one whose first commit has changed
+        // since (found by this folder in its record), if its commits are
+        // still here. Otherwise another project was made in this folder:
+        // that journal is left as it was, without this folder.
+        QString earlier = QFileInfo::exists(byPath) ? byPath : QString();
+        if (const QString recorded = earlier.isEmpty() ? recordedJournal(dir, project) : QString(); !recorded.isEmpty()) {
+            const QString old = QFileInfo(recorded).fileName();
+            if (hasCommit(folder, recorded)) {
+                earlier = recorded;
+                addNews(journal, u"Found this project's journal by its folder: its first commit has changed (a rewritten "
+                                       "history), and the old commits are still here, so it carries on (it was %1)."_s.arg(old));
+            } else {
+                forget(recorded, project);
+                addNews(journal, u"This folder had another project's journal (%1, whose commits aren't in this "
+                                       "repository): this project starts its own, and that one is kept as it was."_s.arg(old));
+            }
+        }
+        if (!earlier.isEmpty() && !QDir().rename(earlier, journal)) {
+            journal = earlier;
+        }
     }
+    remember(journal, project);
     known.insert(folder, journal);
     return journal;
+}
+
+void record(const QString &cwd)
+{
+    remember(folderFor(cwd), mainFolder(cwd));
+}
+
+QString takeNews(const QString &cwd)
+{
+    const QString journal = folderFor(cwd);
+    const QMutexLocker lock(&newsMutex());
+    return news().take(journal);
 }
 
 QString projectOf(const QString &folder)
