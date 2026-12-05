@@ -1,19 +1,137 @@
-# Plasma LLM Agent
+# Plasma LLM
 
-A desktop app for working with a coding agent: chat with it, let it read and
-edit files and run commands, and approve what it does, all without leaving the
-desktop. It is a window with a tab for each project, each tab with its own
-agent, built with Qt 6 and KDE's Kirigami. It talks to agents over the
-[Agent Client Protocol](https://agentclientprotocol.com) (ACP), starting with
-Claude through [`claude-agent-acp`](https://www.npmjs.com/package/@agentclientprotocol/claude-agent-acp).
+A desktop app for working with coding agents. Each project gets a tab with
+its own agent: you chat with it, watch what it does, approve what it asks
+for, and pick up where you left off, at your desk or from your phone. It
+talks to agents over the [Agent Client Protocol](https://agentclientprotocol.com)
+(ACP), starting with Claude Code through
+[`claude-agent-acp`](https://www.npmjs.com/package/@agentclientprotocol/claude-agent-acp),
+which uses your own Claude login.
 
-The chat comes first. A side panel beside it holds the project's files, a code
-and image viewer, the files the agent changed, its plan, the project's to-do
-list, the folder's saved chats and a protocol log. `scripts/run.sh` builds and
-starts the window; it needs no install and is the easiest way to keep up with
-changes.
+![Plasma LLM with three project tabs. In front, the agent has added a Fahrenheit option to a small weather project: its edits show as diffs and its test run as output, and the side panel shows the project's journal, whose newest entry the app handed to the agent with the request.](docs/images/chat-journal.png)
 
-## Features
+<sub>A staged demo: the test agent on a small example project, in KDE's Breeze Dark (made by `scripts/readme_screenshots.sh`).</sub>
+
+## Why Plasma LLM
+
+- **Several projects at once.** One window, a tab for each project, each
+  with its own agent, all working at the same time. The agents can leave
+  each other notes, and a small pixel person for each one shows what it's
+  doing.
+- **Long work survives a compaction.** When a chat fills up, the agent
+  writes down where it is in the project's journal, and Plasma LLM hands
+  that back after the compaction and to the next new chat. The app warns
+  the agent at 80% of the chat's room and of your plan's limits, and the
+  agent can search the whole chat for your exact words from before.
+- **Fewer tokens spent.** The agent gets tools that answer in one call what
+  would take it several searches: a map of the project's code, a language
+  server's definitions and references, and a check of what a change may
+  have broken. A meter shows when Claude's prompt cache has gone cold, and a
+  switch of model or effort can wait for the next compaction, when it costs
+  almost nothing.
+- **You see everything it does.** Its tool calls show as cards: edits as
+  diffs, commands with their output. A side panel holds the project's files,
+  a viewer, the files it changed, its plan, a to-do list you share with it,
+  the journal, past chats and a terminal it can use too.
+- **Answer from your phone.** [DroidACP](https://github.com/ronmurphy/DroidACP),
+  the Android companion, follows the chats over Tailscale: read along, reply and
+  approve wherever your Tailscale network reaches, with nothing to pair.
+- **The agent can check its own work.** It can take a screenshot of the
+  window, read the app's log, and open a test window of its own, with a
+  scripted agent, to try a change to the app's screens without touching
+  yours.
+- **Yours, on your computer.** A Qt 6 app, not a web page. No account of
+  its own and no telemetry: your chats stay with your agent, and the journal
+  takes out emails, keys and your name. Free software, GPL-2.0-or-later.
+- **Not only Claude.** Other ACP agents (Codex, GitHub Copilot's CLI,
+  Antigravity or your own) can run in a tab of their own; this part is
+  still being finished.
+
+Linux for now; builds for Windows and macOS are on the way.
+
+### What the token savers save
+
+Every message to the agent sends the whole chat again. Claude keeps it in a
+prompt cache, where reading it back costs a small part of the normal price.
+Writing it into the cache again costs more than the normal price. Plasma LLM
+helps keep requests on the cheap side:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/token-savings-dark.svg">
+  <img alt="What one request costs, with and without Plasma LLM: 187.5k against 7.5k after a pause, 250k against 18.8k when switching model, 24.6k against 6.6k for an average message" src="docs/images/token-savings-light.svg">
+</picture>
+
+| One request's input on Claude Opus 5.5 | Without | With Plasma LLM | Less |
+| --- | ---: | ---: | ---: |
+| The next message after a pause, on a 150k-token chat | 187.5k (cache gone cold) | 7.5k (cache kept warm) | 96% |
+| Switching model or effort, on a 200k-token chat | 250k (mid-chat) | 18.8k (at the next compaction) | 92% |
+| An average message between two compactions | 24.6k (compacted near 1M) | 6.6k (compacted at 250k) | 73% |
+
+- **After a pause:** the cache empties after 5 minutes, or an hour. A meter
+  under each agent's pixel person shows how much time is left, so you can
+  send before it goes cold.
+- **Switching model or effort:** the new model has to write the whole
+  chat into its cache again. Plasma LLM can wait for the next compaction,
+  when the chat is down to a short summary.
+- **Compacting earlier:** a smaller chat costs less on every message.
+  Plasma LLM compacts at 250k by default, where Claude would wait until
+  nearly 1M.
+
+The chart's numbers are worked out from Anthropic's published prices, not
+measured: cache reads cost 0.05× the input price on Claude Opus 5.5 (0.1×
+on most other models), and 5-minute cache writes 1.25×. Plasma LLM also
+gives the agent a code map, a language server and a check of what a change
+broke, which save searches and file reads, but those savings haven't been
+measured yet. `scripts/token_savings_chart.py` draws the chart.
+
+One real compaction, from the chat that wrote this README: the agent asked
+for it at 233k tokens, and the chat went on from 22k, so each message after
+it reads back less than a tenth as much.
+
+![Two lines from Plasma LLM's chat: "Compacting the chat, as the agent asked." and "Compacted the chat: 233k → 22k tokens, in 45 s"](docs/images/compaction-real.png)
+
+## What you need
+
+The packages below are for Arch / CachyOS.
+
+| What | Arch / CachyOS packages |
+| --- | --- |
+| Build tools | `base-devel cmake extra-cmake-modules` |
+| Qt and KDE libraries | `qt6-declarative kirigami ki18n knotifications syntax-highlighting` |
+| Node.js (for the Claude adapter) | `nodejs npm` |
+| Claude Code login (or an API key) | `claude-code` |
+
+Install the Claude ACP adapter:
+
+```sh
+npm install -g @agentclientprotocol/claude-agent-acp
+```
+
+It uses your Claude Code login. If you haven't logged in yet, run `claude` once
+and use `/login`. You can also add `ANTHROPIC_API_KEY` under Settings → Keys
+instead.
+(The old `@zed-industries/claude-code-acp` package is deprecated.)
+
+## Run it in a window (no install)
+
+```sh
+scripts/run.sh                         # builds what changed, then opens the window
+scripts/run.sh --cwd ~/Projects/foo    # with that project's tab in front (opened if needed)
+scripts/run.sh --resume none           # the tabs start new chats instead of their own
+scripts/run.sh --resume <session id>   # that saved chat in front (in a new tab if none has it)
+```
+
+The window loads its QML straight from this folder, so after pulling changes
+you just run the script again: no `sudo`, nothing to install.
+`scripts/add-launcher.sh` adds a **Plasma LLM** entry to your
+application launcher that runs it.
+
+Settings (⋮ menu → Configure…), the window size, the open tabs, the last
+folder and recent folders are saved in `~/.config/plasmallm/plasmallm-preview.conf`; `--config
+FILE` uses another file. `--command` overrides the agent command for one run.
+Run with `--help` for all options.
+
+## Features in detail
 
 - **Streaming chat** with Markdown, syntax-highlighted code blocks (with
   copy buttons) and collapsible "thinking".
@@ -269,7 +387,8 @@ changes.
 - **Resizable**: below about 36 grid units wide, the side panel replaces the
   chat instead of sitting beside it. On a panel it works as a popup.
 - **Phone access (DroidACP)**: with Settings → Phone access on,
-  [DroidACP](docs/phone-companion-plan.md) on your phone or tablet can use
+  [DroidACP](https://github.com/ronmurphy/DroidACP) on your phone or tablet
+  ([the plan](docs/phone-companion-plan.md)) can use
   the chat open here over Tailscale. It can carry on the chat, answer
   permission requests, open another saved chat or start a new one. The phone
   is a second screen: both show the same chat (one agent process), and the
@@ -521,47 +640,6 @@ changes.
   tab asks first; the only tab has neither), as DroidACP does since
   0.1.139.
 
-## What you need
-
-The packages below are for Arch / CachyOS.
-
-| What | Arch / CachyOS packages |
-| --- | --- |
-| Build tools | `base-devel cmake extra-cmake-modules` |
-| Qt and KDE libraries | `qt6-declarative kirigami ki18n knotifications syntax-highlighting` |
-| Node.js (for the Claude adapter) | `nodejs npm` |
-| Claude Code login (or an API key) | `claude-code` |
-
-Install the Claude ACP adapter:
-
-```sh
-npm install -g @agentclientprotocol/claude-agent-acp
-```
-
-It uses your Claude Code login. If you haven't logged in yet, run `claude` once
-and use `/login`. You can also add `ANTHROPIC_API_KEY` under Settings → Keys
-instead.
-(The old `@zed-industries/claude-code-acp` package is deprecated.)
-
-## Run it in a window (no install)
-
-```sh
-scripts/run.sh                         # builds what changed, then opens the window
-scripts/run.sh --cwd ~/Projects/foo    # with that project's tab in front (opened if needed)
-scripts/run.sh --resume none           # the tabs start new chats instead of their own
-scripts/run.sh --resume <session id>   # that saved chat in front (in a new tab if none has it)
-```
-
-The window loads its QML straight from this folder, so after pulling changes
-you just run the script again: no `sudo`, nothing to install.
-`scripts/add-launcher.sh` adds a **Plasma LLM** entry to your
-application launcher that runs it.
-
-Settings (⋮ menu → Configure…), the window size, the open tabs, the last
-folder and recent folders are saved in `~/.config/plasmallm/plasmallm-preview.conf`; `--config
-FILE` uses another file. `--command` overrides the agent command for one run.
-Run with `--help` for all options.
-
 ## Using it
 
 - **Project folder**: pick it with the folder button in the header. Changing
@@ -744,7 +822,10 @@ installed with the app; the window finds it next to its own program.
 - **`compact_after_turn`** (`instructions`, optional): the chat is
   compacted when the agent's turn ends, e.g. after it finished a piece of
   work, with its instructions or else yours from Settings; a Stop drops it.
-  An agent without `/compact` is told it can't. With `model` (and
+  An agent without `/compact` is told it can't. With `then` (what it'll
+  carry on with), the app sends that back to the agent once the compaction
+  is done, so it goes on without you having to write; if you write first,
+  it goes with your message instead. With `model` (and
   `effort`, `why`), it suggests going on with another model after
   compacting, when what's next fits one better (a cheaper one for routine
   work, a stronger one for hard work): a card in the chat asks you to

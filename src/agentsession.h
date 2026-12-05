@@ -1168,6 +1168,7 @@ private:
     void startWake(int callId, const Wake &wake);
     void fireWake(const QString &reason, const QString &details = {});
     void deliverWake();
+    void deliverCompactThen();
     void clearWake(const QString &why);
     QString describeWake(const Wake &wake) const;
     // Notes (agentnotes.cpp).
@@ -1405,6 +1406,11 @@ private:
     bool m_compactDue = false; // a turn ended: check after it
     bool m_compacting = false; // our /compact turn runs
     std::optional<QString> m_compactRequested; // compact_after_turn's instructions
+    // compact_after_turn's `then`: what the agent carries on with, sent to it
+    // once that compaction is done (due), or with the user's message if that
+    // comes first.
+    QString m_compactThen;
+    bool m_compactThenDue = false;
     struct ModelSwitch {
         QString key; // its card's
         QString model; // the model option's value

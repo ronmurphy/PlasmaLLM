@@ -86,7 +86,8 @@ QString AgentSession::contextWhere() const
 {
     const QString by = compactPointBy();
     if (by == u"app"_s) {
-        return u"where Plasma LLM compacts it after a turn (the user's setting)"_s;
+        // "After a turn" was read as "when this turn ends" (2026-12-04).
+        return u"where Plasma LLM compacts it (the user's setting), after the first turn that ends past it, not before"_s;
     }
     if (by == u"agent"_s) {
         return u"where it's compacted automatically (the agent's own setting)"_s;
@@ -105,12 +106,13 @@ QString AgentSession::contextCheckText() const
     lines << u"This chat's context is at about %1 tokens%2. It's as of your last step: a turn's own work adds to it."_s.arg(
         tokens(m_contextUsed), m_contextSize > 0 ? u" of the model's %1 window"_s.arg(tokens(m_contextSize)) : QString());
     if (point > 0) {
-        lines << u"That's %1% of the way to %2 tokens, %3: about %4 left."_s.arg(QString::number(percent), tokens(point), contextWhere(),
+        lines << u"That's %1% of the way to %2 tokens, %3. About %4 left."_s.arg(QString::number(percent), tokens(point), contextWhere(),
                                                                                 tokens(qMax<qint64>(0, point - m_contextUsed)));
     }
     lines << QString() << (percent >= WarnPercent
                   ? u"Past %1%: write down where you are now (what's done, what's next), so nothing is lost when it's compacted. "
-                    "compact_after_turn compacts it when this turn ends, at a good moment."_s.arg(WarnPercent)
+                    "compact_after_turn compacts it when this turn ends, at a good moment; give it `then` to carry on by "
+                    "yourself afterwards."_s.arg(WarnPercent)
                   : u"compact_after_turn compacts it when this turn ends, e.g. after finishing a piece of work; Plasma LLM tells you "
                     "by itself at %1%."_s.arg(WarnPercent));
     return lines.join(u'\n');

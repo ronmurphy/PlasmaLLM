@@ -289,6 +289,27 @@ def first_run(stage, alpha, log):
     found = search_answer(phone, "code_map")
     check("- line 5: def unused_helper" in found and "def greet" not in found, "the suspects", found[:400])
 
+    print("compact_after_turn's then: the agent carries on by itself after the compaction")
+    prompt(phone, sid, 'tool compact_after_turn {"then": "Run the tests again."}')
+    check("then Plasma LLM sends you your `then`" in replies(phone), "it says the agent carries on afterwards", replies(phone)[-300:])
+    check(len(compacts(stage)) == 5, "compacted at the turn's end", compacts(stage)[-1:])
+    deadline = time.time() + 15
+    while "Carrying on: Run the tests again." not in replies(phone) and time.time() < deadline:
+        read_more(phone, 0.3)
+    check("Carrying on: Run the tests again." in replies(phone), "then sent its `then` as a turn of its own", replies(phone)[-300:])
+    with open(os.path.join(stage, "store.json")) as f:
+        updates = json.load(f)["sessions"][sid]["updates"]
+    sent = [u["content"]["text"] for u in updates if u.get("sessionUpdate") == "user_message_chunk" and u["content"].get("type") == "text"]
+    check(sent[-1] == "Plasma LLM compacted the chat, as you asked with compact_after_turn (this message was sent automatically). "
+          "You said you'd carry on with: Run the tests again.", "in these words", sent[-1:])
+    prompt(phone, sid, "say Hello")
+    read_more(phone, 1.5)
+    check("Carrying on" not in replies(phone), "once only", replies(phone)[-200:])
+    prompt(phone, sid, 'tool compact_after_turn {}')
+    check("Afterwards it's the user's turn" in replies(phone) and len(compacts(stage)) == 6, "without it: the user's turn after")
+    read_more(phone, 1.5)
+    check("Carrying on" not in replies(phone), "and nothing sent", replies(phone)[-200:])
+
     print("A new chat hears how the last one here ended (TASKLIST item 59)")
     fresh = phone.request("session/new", {"cwd": alpha, "mcpServers": []})["sessionId"]
     prompt(phone, fresh, "say Hello again")
@@ -324,7 +345,7 @@ def second_run(stage, alpha, sid, log):
     check("context 300000" in said and SUMMARY not in said,
           "its replay leaves out Claude's summaries (the agent's replay has them as the user's messages)", said[-600:])
     cards = [u["update"] for u in phone.updates("tool_call_update") if u["update"].get("rawOutput", {}).get("trigger")]
-    check(len(cards) == 5, "and has the compactions", len(cards))
+    check(len(cards) == 7, "and has the compactions", len(cards))
     before = len(compacts(stage))
     prompt(phone, sid, 'tool chat_search {"text": "Primary Request"}')
     check(search_answer(phone).startswith("No message in this chat"), "chat_search leaves the summaries out", search_answer(phone))

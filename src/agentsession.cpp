@@ -584,12 +584,18 @@ AgentSession::AgentSession(QObject *parent)
         if (std::exchange(m_compacting, false)) {
             m_compactDue = m_journalCheckDue = false;
             m_journalBackDue = true; // its last journal entry goes with the next message
+            // The agent's `then` once it's done; not when the user stopped it.
+            m_compactThenDue = !m_compactThen.isEmpty() && stopReason == u"end_turn"_s;
+            if (!m_compactThenDue) {
+                m_compactThen.clear();
+            }
             return;
         }
         m_compactDue = stopReason == u"end_turn"_s;
         m_journalCheckDue = m_compactDue; // a journal entry still due: reminded once, after it
         if (!m_compactDue) {
             m_compactRequested.reset(); // stopped: the agent's request goes too
+            m_compactThen.clear();
         }
     });
     // What the agent is doing, for the devices' pixel people.
@@ -670,6 +676,11 @@ AgentSession::AgentSession(QObject *parent)
         // Then what the user sent while the agent worked, before a wake or notes.
         if (m_status == Ready && !m_waiting.isEmpty()) {
             QTimer::singleShot(0, this, &AgentSession::deliverWaiting);
+        }
+        // Then what the agent said it would carry on with after its
+        // compaction (decided in turnFinished, which comes after this).
+        if (m_status == Ready) {
+            QTimer::singleShot(0, this, &AgentSession::deliverCompactThen);
         }
         if (m_status == Ready && m_wake && !m_wake->reason.isEmpty()) {
             QTimer::singleShot(0, this, &AgentSession::deliverWake);
@@ -776,7 +787,8 @@ QString AgentSession::welcomeText() const
                  "are. journal_read reads it, or every project's journal. The to-do list stays for tasks."_s;
         lines << u"  - chat_search finds the user's exact words or a decision anywhere in this chat, also from before a compaction, "
                  "and with chats: \"project\" in this project's past chats; "
-                 "compact_after_turn asks for one when your turn ends, e.g. after finishing a piece of work."_s;
+                 "compact_after_turn asks for one when your turn ends, e.g. after finishing a piece of work (with `then`, you carry on "
+                 "by yourself afterwards)."_s;
         lines << (offersWeekCheck()
                       ? u"  - context_check says how full this chat is and how far from being compacted; week_check, how much of the "
                         "Claude plan's 5-hour session and week is used. The app tells you by itself at 80% of either."_s
@@ -1228,6 +1240,8 @@ void AgentSession::resetSessionState()
     m_compacting = false;
     m_compactArmed = true;
     m_compactRequested.reset();
+    m_compactThen.clear();
+    m_compactThenDue = false;
     m_modelSwitch.reset(); // a suggested switch, too (its card stays with the old chat)
     m_modelSwitching = false;
     m_afterSwitch = nullptr;
@@ -2529,6 +2543,18 @@ void AgentSession::dispatchPrompt(const QJsonArray &blocks, bool byApp, bool qui
         }
         if (const QString entry = journalBack(); !entry.isEmpty()) {
             sent.append(QJsonObject{{u"type"_s, u"text"_s}, {u"text"_s, entry}});
+        }
+        // The user wrote before the agent's `then` was sent: it goes with
+        // their message, which comes first, instead of a turn after it.
+        if (!byApp && !m_compactThen.isEmpty()) {
+            const QString then = std::exchange(m_compactThen, QString());
+            m_compactThenDue = false;
+            sent.append(QJsonObject{
+                {u"type"_s, u"text"_s},
+                {u"text"_s,
+                 u"<system-reminder>\nFrom Plasma LLM, sent automatically, not the user's message: with compact_after_turn you "
+                 "said you'd carry on with this after the compaction: %1\nThe user's message came first: answer it, and go back "
+                 "to that only if it still fits.\n</system-reminder>"_s.arg(then)}});
         }
         if (const QString news = std::exchange(m_switchNews, QString()); !news.isEmpty()) {
             sent.append(QJsonObject{{u"type"_s, u"text"_s}, {u"text"_s, news}});
@@ -4615,7 +4641,9 @@ void AgentSession::updateAgentTools()
          "next one starts with a smaller context and costs less. It sends you /compact with the user's instructions, or with "
          "`instructions` for this once. Plasma LLM also does it by itself after a turn once the context passes the user's "
          "setting. Write down where you are with journal_write first: it's handed back after the compaction. Afterwards, "
-         "chat_search finds what the summary left out.\n"
+         "chat_search finds what the summary left out. In the middle of a task, give `then`: Plasma LLM sends it back to "
+         "you once the compaction is done, so you carry on without the user having to write; without it, it's the user's "
+         "turn.\n"
          "With `model` (and `effort`, `why`), it instead suggests going on with another model after compacting, when what's "
          "next fits one better: a cheaper one for routine work (renaming, moving code, running tests), a stronger one or more "
          "effort for hard design or debugging. The user decides on a card: compact now and switch, switch at the next "
@@ -4627,6 +4655,11 @@ void AgentSession::updateAgentTools()
               QJsonObject{
                   {u"instructions"_s,
                    QJsonObject{{u"type"_s, u"string"_s}, {u"description"_s, u"What the summary should keep (instead of the user's instructions)."_s}}},
+                  {u"then"_s,
+                   QJsonObject{{u"type"_s, u"string"_s},
+                               {u"description"_s,
+                                u"What you'll carry on with, in a sentence: sent back to you once the compaction is done. Leave it "
+                                "out when the work is done and it's the user's turn. Not with `model`."_s}}},
                   {u"model"_s,
                    QJsonObject{{u"type"_s, u"string"_s},
                                {u"description"_s, u"Suggest this model for after the compaction, by its name in the model menu (e.g. \"Sonnet\")."_s}}},
@@ -5318,10 +5351,17 @@ void AgentSession::handleToolCall(int callId, const QString &tool, const QJsonOb
             return;
         }
         m_compactRequested = arguments.value(u"instructions").toString();
-        appendLog(u"The agent asked to be compacted after its turn"_s);
+        m_compactThen = arguments.value(u"then").toString().trimmed().left(2000);
+        m_compactThenDue = false;
+        appendLog(u"The agent asked to be compacted after its turn%1"_s.arg(m_compactThen.isEmpty() ? QString() : u", then to go on"_s));
+        const QString with = m_compactRequested->trimmed().isEmpty() ? u"the user's instructions"_s : u"your instructions"_s;
         m_toolServer->reply(callId,
-                            McpServer::textResult(u"The chat will be compacted when this turn ends (/compact, with %1)."_s.arg(
-                                m_compactRequested->trimmed().isEmpty() ? u"the user's instructions"_s : u"your instructions"_s)));
+                            McpServer::textResult(m_compactThen.isEmpty()
+                                                      ? u"The chat will be compacted when this turn ends (/compact, with %1). Afterwards "
+                                                        "it's the user's turn: nothing wakes you (`then` would)."_s.arg(with)
+                                                      : u"The chat will be compacted when this turn ends (/compact, with %1), and then "
+                                                        "Plasma LLM sends you your `then`, with your newest journal entries, so you "
+                                                        "carry on by yourself."_s.arg(with)));
         return;
     }
     if (tool.startsWith(u"terminal_"_s)) {
@@ -5782,6 +5822,7 @@ void AgentSession::maybeCompact()
         if (requested) {
             appendLog(u"The agent asked to be compacted, but it offers no /compact"_s);
         }
+        m_compactThen.clear();
         return;
     }
     const qint64 point = appCompactPoint();
@@ -6530,6 +6571,20 @@ void AgentSession::deliverWake()
         text += u"\n\n"_s + wake.details;
     }
     sendPromptAs(text, {}, true);
+}
+
+void AgentSession::deliverCompactThen()
+{
+    if (!m_compactThenDue || m_compactThen.isEmpty() || m_status != Ready || m_sessionId.isEmpty() || m_queuedPrompt
+        || m_restartPending || m_quitting || m_replaying) {
+        return;
+    }
+    const QString then = std::exchange(m_compactThen, QString());
+    m_compactThenDue = false;
+    appendLog(u"Sent the agent its `then` after the compaction"_s);
+    sendPromptAs(u"Plasma LLM compacted the chat, as you asked with compact_after_turn (this message was sent automatically). "
+                 "You said you'd carry on with: %1"_s.arg(then),
+                 {}, true);
 }
 
 void AgentSession::clearWake(const QString &why)

@@ -18,6 +18,7 @@
 
 #include <QAccessible>
 #include <QCommandLineParser>
+#include <QCursor>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFileInfo>
@@ -169,6 +170,11 @@ int main(int argc, char **argv)
     ctx->setContextProperty(u"previewAdminRestart"_s, parser.isSet(adminRestartOption));
     ctx->setContextProperty(u"previewAgentTools"_s, agentTools);
 
+    // Offscreen, the pointer starts at 0,0, over the first tab, whose tooltip
+    // (the folder's path) would cover headless screenshots.
+    if (QGuiApplication::platformName() == u"offscreen"_s) {
+        QCursor::setPos(-10000, -10000);
+    }
     engine.load(QUrl::fromLocalFile(QFileInfo(parser.value(qmlOption)).absoluteFilePath()));
     if (engine.rootObjects().isEmpty()) {
         return 1;

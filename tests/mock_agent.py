@@ -457,6 +457,10 @@ def run_prompt(msg):
             update(sid, done)
         chunk(sid, "agent_message_chunk", "Done.")
         return finish(sid, session, "end_turn")
+    # Plasma LLM's message after a compaction the agent asked for, with its `then`.
+    if text.startswith("Plasma LLM compacted the chat, as you asked"):
+        chunk(sid, "agent_message_chunk", "Carrying on: " + text.split("carry on with: ", 1)[-1])
+        return finish(sid, session, "end_turn")
     # Plasma LLM's own message (the scheduled restart's): answered briefly.
     if text.startswith("[From Plasma LLM] "):
         chunk(sid, "agent_message_chunk", "Noted, saving my work.")
@@ -706,6 +710,9 @@ def run_prompt(msg):
         chunk(sid, "agent_message_chunk", "Done.")
         return finish(sid, session, "end_turn")
 
+    if os.environ.get("MOCK_DEMO"):
+        return demo_turn(sid, session, cwd, t)
+
     chunk(sid, "agent_thought_chunk", "The user wants a demo. ")
     chunk(sid, "agent_thought_chunk", "I'll read a file, edit one and run a command.")
 
@@ -787,6 +794,86 @@ def run_prompt(msg):
     if os.path.exists(image):
         chunk(sid, "agent_message_chunk", "\nHere is the project's icon: `assets/icon.png`.")
     chunk(sid, "agent_message_chunk", "\nAll done. See [the docs](https://agentclientprotocol.com).")
+    return finish(sid, session, "end_turn")
+
+
+# MOCK_DEMO=1: a tidy turn for the README's screenshots, on the weather-cli
+# project scripts/readme_screenshots.sh makes: a plan, a read, three edits
+# and the tests passing. Each edit: file, the text it replaces, the new text.
+DEMO_EDITS = [
+    ("weather.py",
+     'def report(city):\n    days = FORECAST[city]\n    return "\\n".join(f"{day}: {temp} °C" for day, temp in days)\n',
+     'def to_units(celsius, units="c"):\n    """A temperature in Celsius, shown in the units asked for."""\n    if units == "f":\n'
+     '        return f"{round(celsius * 9 / 5 + 32)} °F"\n    return f"{celsius} °C"\n\n\n'
+     'def report(city, units="c"):\n    days = FORECAST[city]\n'
+     '    return "\\n".join(f"{day}: {to_units(temp, units)}" for day, temp in days)\n'),
+    ("weather.py",
+     '    args = parser.parse_args()\n    print(report(args.city))\n',
+     '    parser.add_argument("--units", choices=["c", "f"], default="c",\n'
+     '                        help="c for Celsius (the default), f for Fahrenheit")\n'
+     '    args = parser.parse_args()\n    print(report(args.city, args.units))\n'),
+    ("tests/test_weather.py",
+     'def test_three_days():\n    assert len(report("Oslo").splitlines()) == 3\n',
+     'def test_three_days():\n    assert len(report("Oslo").splitlines()) == 3\n\n\n'
+     'def test_fahrenheit():\n    assert report("Lisbon", "f").splitlines()[1] == "Tue: 68 °F"\n'),
+]
+
+
+def demo_turn(sid, session, cwd, t):
+    say = lambda text: chunk(sid, "agent_message_chunk", text)
+    chunk(sid, "agent_thought_chunk", "Fahrenheit as an option, with Celsius staying the default. ")
+    chunk(sid, "agent_thought_chunk", "One conversion helper keeps every line of the report the same, then a test for it.")
+    entries = [{"content": c, "priority": "medium", "status": "pending"}
+               for c in ("Read weather.py", "Add --units and one conversion helper", "Add a Fahrenheit test", "Run the tests")]
+
+    def step(n):
+        for i, entry in enumerate(entries):
+            entry["status"] = "completed" if i < n else "in_progress" if i == n else "pending"
+        update(sid, {"sessionUpdate": "plan", "entries": entries})
+
+    step(0)
+    path = os.path.join(cwd, "weather.py")
+    update(sid, {"sessionUpdate": "tool_call", "toolCallId": t(1), "title": "Read weather.py", "kind": "read", "status": "in_progress",
+                 "locations": [{"path": path, "line": 1}], "rawInput": {"file_path": path},
+                 "_meta": {"claudeCode": {"toolName": "Read"}}})
+    content = read_file(sid, path)
+    update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": t(1), "status": "completed",
+                 "content": [{"type": "content", "content": {"type": "text", "text": "```\n" + content + "```"}}]})
+    say("Temperatures are formatted in one place, `report()`, so a helper there and a flag in `main()` are enough.\n\n")
+    step(1)
+    for n, (name, old, new) in enumerate(DEMO_EDITS, 2):
+        if name.startswith("tests/"):
+            step(2)
+        path, cid = os.path.join(cwd, name), t(n)
+        update(sid, {"sessionUpdate": "tool_call", "toolCallId": cid, "title": f"Edit {name}", "kind": "edit", "status": "in_progress",
+                     "locations": [{"path": path}], "rawInput": {"file_path": path, "old_string": old, "new_string": new},
+                     "_meta": {"claudeCode": {"toolName": "Edit"}}})
+        with open(path) as f:
+            text = f.read()
+        write_file(sid, path, text.replace(old, new, 1))
+        time.sleep(0.2)
+        update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": cid, "status": "completed",
+                     "content": [{"type": "diff", "path": path, "oldText": old, "newText": new}]})
+    step(3)
+    cid, command = t(9), "python3 -m pytest -q"
+    meta = {"claudeCode": {"toolName": "Bash"}, "terminal_info": {"terminal_id": cid}}
+    update(sid, {"sessionUpdate": "tool_call", "toolCallId": cid, "title": command, "kind": "execute", "status": "in_progress",
+                 "rawInput": {"command": command, "description": "Run the tests"}, "_meta": meta})
+    time.sleep(0.4)
+    output = ("....                                                                     [100%]\n"
+              "\x1b[32m\x1b[1m4 passed\x1b[0m\x1b[32m in 0.02s\x1b[0m\n")
+    update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": cid, "status": "completed",
+                 "content": [{"type": "terminal", "terminalId": cid}],
+                 "_meta": {**meta, "terminal_output": {"terminal_id": cid, "data": output},
+                           "terminal_exit": {"terminal_id": cid, "exit_code": 0, "signal": None}}})
+    step(len(entries))
+    update(sid, {"sessionUpdate": "usage_update", "used": 31840, "size": 1000000, "cost": {"amount": 0.21, "currency": "USD"}})
+    update(sid, {"sessionUpdate": "session_info_update", "title": "Fahrenheit option"})
+    session["title"] = "Fahrenheit option"
+    say("Done: `python3 weather.py Lisbon --units f` shows the forecast in Fahrenheit, and Celsius stays the default.\n\n"
+        "- **weather.py**: a `--units` option (`c` or `f`) and one helper, `to_units()`, that every line of the report goes through.\n"
+        "- **tests/test_weather.py**: a test that 20 °C in Lisbon shows as 68 °F.\n\n"
+        "All 4 tests pass.")
     return finish(sid, session, "end_turn")
 
 

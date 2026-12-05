@@ -198,7 +198,8 @@ def check_steer(r):
     steered = re.findall(r"Steered: \[From Plasma LLM\] (.*)", t)
     check(len(steered) == 2, "steer: two context warnings into running turns (before and after the compaction)", steered)
     first = steered[0] if steered else ""
-    check(first.startswith(CONTEXT + "210k tokens, 84% of the way to 250k, where Plasma LLM compacts it after a turn (the user's setting).")
+    check(first.startswith(CONTEXT + "210k tokens, 84% of the way to 250k, where Plasma LLM compacts it (the user's setting), "
+                           "after the first turn that ends past it, not before.")
           and "Write down where you are now with journal_write" in first and "not in a file of your own" in first
           and "not the user's message or approval" in first,
           "steer: the first says how full, where it's compacted, and what to do", first[:300])
@@ -209,7 +210,8 @@ def check_steer(r):
     said = re.findall(r"`(\w+)` said: (.*?)(?=\n`\w+` said: |\Z)", t, re.S)
     context = next((s for n, s in said if n == "context_check"), "")
     check(context.startswith("This chat's context is at about 210k tokens of the model's 1.0M window.")
-          and "84% of the way to 250k tokens, where Plasma LLM compacts it after a turn (the user's setting): about 40k left." in context
+          and "84% of the way to 250k tokens, where Plasma LLM compacts it (the user's setting), after the first turn that ends "
+          "past it, not before. About 40k left." in context
           and "Past 80%" in context, "steer: context_check says how full and how far", context[:400])
     week = next((s for n, s in said if n == "week_check"), "")
     check("- The 5-hour session: 85%, resets " in week and ", in 59 min." in week and "- The week: 40%, resets on " in week
