@@ -482,7 +482,10 @@ Run with `--help` for all options.
   back. Older devices follow the tab in front. A companion app can also save
   a file into a chat's folder (a phone's screenshot, which the agent can see
   but not save), read a folder's journal, and have a new chat's folder made
-  inside the home folder (companion protocol 31). Settings → Pixel people →
+  inside the home folder (companion protocol 31), and start fresh in its own
+  tab, even while that tab is in front on the laptop, with a set number of
+  journal entries handed back (companion protocol 32; never while the agent
+  there is working). Settings → Pixel people →
   "Switch tabs with" picks the tab bar and pixel people (the default), the
   tab bar only, or the pixel people only: then there's no tab bar, each
   person carries its project's name and the marks (the device badge, the
@@ -1315,7 +1318,9 @@ warning asks for `journal_write`, a turn without an entry gets one
 reminder, not two, before the app's own compaction and after a message
 typed during the turn; an entry clears it; a compacted chat gets its
 tab's last entries back (the newest 3 of 4, oldest first), into the
-running turn when Claude compacted by itself; a new chat in a git
+running turn when Claude compacted by itself; a device's new chat asking
+for 2 of them (`journalEntries`) gets 2, then and after its compaction,
+and the chat says a device started it; a new chat in a git
 worktree starts with the journal's newest entry, from another tab (one
 journal per repository, by its first commit, kept when renamed); an
 agent toured before the journal is told of it once; the computer's user
@@ -1363,7 +1368,9 @@ follows it); a tablet action's approval in a tab the tablet doesn't show
 (the phone there answers, the tablet hears it waits); the tablet hearing a
 person's message in a chat it doesn't show, from the phone or the laptop;
 a new chat and a chat no tab has, in the device's own tab when it's free,
-otherwise in a new tab in the back; the marks for a device following a
+otherwise in a new tab in the back; a new chat with `sameTab` (protocol
+32) in the device's own tab though it's in front on the laptop (not while
+another device follows it), dropping the last chat's title; the marks for a device following a
 tab (a phone icon with a green dot on its tab and on its person, for a
 phone and a tablet alike, naming it), and no green
 dot for a turn a device following the tab saw end; "Pixel people only"

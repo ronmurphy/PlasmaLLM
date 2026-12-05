@@ -567,6 +567,15 @@ public:
     {
         appendLog(line);
     }
+    // The next new chat here was asked for by a device (companion protocol
+    // 32): `device` names it in a line in the chat, and `journalEntries`
+    // (1-3, 0 for the usual) is how many of this tab's journal entries go
+    // back to that chat, now and after its compactions.
+    void setNextChatFromDevice(const QString &device, int journalEntries)
+    {
+        m_nextChatDevice = device;
+        m_nextChatJournalEntries = journalEntries;
+    }
     // A prompt from a phone: shown here like one typed here, and sent.
     // Returns an error message, or empty.
     // `reason` (if given) gets a short code for why it was refused:
@@ -1242,6 +1251,8 @@ private:
     QJsonArray m_sessionLog;
     qint64 m_sessionLogDropped = 0;
     int m_sessionLogGeneration = 0;
+    QString m_nextChatDevice; // setNextChatFromDevice, until session/new answers
+    int m_nextChatJournalEntries = 0;
     struct LinkedImages {
         QStringList paths;
         QJsonArray items; // {"type": "content", "content": {image}}

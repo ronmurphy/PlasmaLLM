@@ -126,7 +126,7 @@ Item {
                 check(answer.indexOf("A test line that stays out") < 0 && answer.indexOf("CHECK") < 0, "but not console.log");
             } },
             { until: () => ready(0) && said(0, "`notes_read` said:") && said(0, "`app_status` said:"), then: () => {
-                check(said(0, "`app_status` said: Plasma LLM ") && said(0, ", build ") && said(0, ", running since ") && said(0, "Companion protocol 31.")
+                check(said(0, "`app_status` said: Plasma LLM ") && said(0, ", build ") && said(0, ", running since ") && said(0, "Companion protocol 32.")
                       && said(0, "Source folder @ROOT@: "), "app_status says what's running and where its source is");
                 check(said(0, "a restart would change nothing") || said(0, "A restart would pick up:"), "and what a restart would change");
                 check(said(0, "- alpha (you): ~/alpha, ") && said(0, "- beta: ~/beta, idle"), "notes_read lists the window's agents by tab name");

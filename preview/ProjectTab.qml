@@ -137,6 +137,7 @@ Item {
         onSessionChanged: {
             if (sessionId.length > 0 && sessionId !== tab.chatId) {
                 tab.chatId = sessionId;
+                tab.savedTitle = ""; // the other chat's too: a new one shows none until it has its own
                 tab.remoteWanted = false; // that was the other chat's
                 tab.saveNeeded();
             }

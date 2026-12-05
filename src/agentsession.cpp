@@ -1665,6 +1665,15 @@ void AgentSession::createNewSession()
             const QJsonObject r = result.toObject();
             m_sessionId = r.value(u"sessionId").toString();
             m_tokenLog.chatOpened(true);
+            // A device's new chat: said here, so whoever looks at this tab on
+            // the computer sees why its chat changed, and its journal count
+            // kept with the chat (it outlives a restart).
+            if (const QString device = std::exchange(m_nextChatDevice, QString()); !device.isEmpty()) {
+                m_chat->appendNotice(u"info"_s, u"%1 started a new chat here. The last one is in History."_s.arg(device));
+            }
+            if (const int entries = std::exchange(m_nextChatJournalEntries, 0); entries > 0 && !m_sessionId.isEmpty()) {
+                ChatMemory::setFolderValue(effectiveCwd(), u"journalEntries:"_s + m_sessionId, QString::number(entries));
+            }
             applySessionSetup(r);
             applySavedOptions(m_sessionId, {}, [this] {
                 sessionBecameReady();
@@ -1680,6 +1689,8 @@ void AgentSession::createNewSession()
                 return;
             }
             m_queuedPrompt.reset();
+            m_nextChatDevice.clear();
+            m_nextChatJournalEntries = 0;
             setStatus(Error, u"Could not start a session: %1"_s.arg(describeError(code, message, data)));
         });
 }

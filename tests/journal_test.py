@@ -9,7 +9,8 @@ it back (newest, by words, every project's); the 80% warning asks for an
 entry with journal_write, not a file of the agent's own; a turn that ends
 without one gets one reminder, not two, and before the app's own compaction;
 an entry written clears it; after a compaction the chat gets its last entry
-back, into the running turn when Claude compacted by itself; a new chat in
+back, into the running turn when Claude compacted by itself; a device's
+new chat may ask for fewer of them (journalEntries, protocol 32); a new chat in
 a worktree of the project (sharing its journal, keyed by the first commit,
 so a renamed one carries on) starts with the journal's newest entry, though
 no transcript is there; an agent toured before the journal existed is told
@@ -48,6 +49,7 @@ pt.PORT = PORT = int(os.environ.get("JOURNAL_TEST_PORT", "18786"))
 MOCK = f"{sys.executable} {os.path.join(pt.ROOT, 'tests', 'mock_agent.py')}"
 REMINDED = "You haven't written where you are with journal_write"
 BACK = "your last entries in this project's journal"
+NEW_CHAT = "This tab's last entries in this project's journal"
 STEERED_BACK = "[From Plasma LLM] Your last entries in this project's journal"
 NEWS = "new since your tour of Plasma LLM, journal_write"
 USER = "quillon"  # the computer's user name, as the app is told
@@ -309,6 +311,22 @@ def first_run(stage, alpha, log):
           "the newest 3 of its 4, each marked as this chat's", last)
     check("Gave the agent back its last 3 journal entries (the newest from " in transcript(log), "the chat says so",
           transcript(log)[-600:])
+
+    print("A device's new chat asks for 2 of them (journalEntries, protocol 32)")
+    fresh = phone.request("session/new", {"cwd": alpha, "mcpServers": [], "_meta": {"plasmallm": {"journalEntries": 2}}})["sessionId"]
+    check(fresh != sid, "a new chat", fresh)
+    prompt(phone, fresh, "context 1000")
+    recap = [t for t in user_texts(stage, fresh) if NEW_CHAT in t]
+    first = recap[0] if recap else ""
+    check(len(recap) == 1 and 0 <= first.find("Third entry") < first.find("Fourth entry") and "Second entry" not in first,
+          "its first message brings this tab's last 2, oldest first", first[:500])
+    check(" started a new chat here. The last one is in History." in transcript(log), "the chat says a device started it",
+          transcript(log)[-600:])
+    prompt(phone, fresh, "context 300000")
+    prompt(phone, fresh, "context 1000")
+    back = [t for t in user_texts(stage, fresh) if BACK in t]
+    last = back[-1] if back else ""
+    check("Third entry" in last and "Fourth entry" in last and "Second entry" not in last, "and 2 again after its compaction", last[:500])
     return sid
 
 

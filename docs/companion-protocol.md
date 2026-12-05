@@ -5,7 +5,10 @@ How a companion app (DroidACP) talks to PlasmaLLM's phone access
 docs link here. The plan and its reasons are in
 [phone-companion-plan.md](phone-companion-plan.md).
 
-**Current version: 31** (2026-12-05): files from a device into a chat's
+**Current version: 32** (2026-12-05): a device's "start fresh" in its own
+tab, even while that tab is in front on the laptop (`sameTab`), and how many
+journal entries the new chat gets back (`journalEntries`), below. Version 31
+(2026-12-05): files from a device into a chat's
 folder (`_plasmallm/put_file`), a folder's journal (`_plasmallm/journal`)
 and a new chat's folder made (`createFolder`), below. Version 30
 (2026-12-04): the agent's suggested switch of model
@@ -1005,7 +1008,8 @@ front tab: the laptop itself, a device on 24 or less, and `show_tab`.
   The front tab stays. If that tab's agent had stopped, this starts it again.
 - **A chat no tab has, or a new chat,** replaces the chat in the device's own
   tab only when nobody else is using that tab: it isn't in front on the
-  laptop, no other device follows it, and its agent isn't working or opening
+  laptop (for a new chat with `sameTab`, version 32, it may be), no other
+  device follows it, and its agent isn't working or opening
   a chat. Otherwise the chat opens in a **new tab at the end, in the back**,
   with the same agent, and the device follows that tab. Nothing stops and
   the laptop doesn't change, so there's no need to warn before opening
@@ -1238,6 +1242,43 @@ chat. Errors: `invalid_params` (no `sessionId` or `key`, or another
 `choice`), `not_open_chat` (no tab has that chat), `not_pending` (the card
 no longer takes that answer: answered elsewhere first, replaced, or gone);
 a device then shows the state it last got, with no error message.
+
+## Start fresh in the device's own tab (version 32)
+
+For a companion app's "start fresh": the same tab and the same agent, with a
+new, empty chat that gets the project's journal back (the user's choice,
+2026-12-05, over a `/clear`, which Claude's adapter doesn't support and
+after which nothing would hand the journal back). Two keys in `session/new`'s
+`_meta.plasmallm`:
+
+- **`sameTab: true`**: the new chat replaces the chat in the device's own tab
+  even while that tab is in front on the laptop, since the person on both
+  is the same. A new tab in the back still opens, with `newTab: true` as in
+  version 25, when another device follows that tab, or its agent is working
+  or opening a chat, so nobody's reply is cut short. The laptop's tab says
+  "<device> started a new chat here. The last one is in History.", and drops
+  the last chat's title. Nothing is deleted: the last chat stays in History,
+  and the agent's process goes on (a new session, not a new agent).
+- **`journalEntries: N`** (1 to 3; anything else means the usual 3): how many
+  of this tab's own journal entries the new chat gets back, with its first
+  message and after each of its compactions. Kept with the chat, so it
+  holds after a restart too. What else the first message brings is as for
+  any new chat: the newest entry from another tab in that folder, when
+  there is one, how the last chat there ended, and what's uncommitted (the
+  "tellLastChat" setting, on by default). So a device sends no hand-back of
+  its own.
+
+The way to start fresh, then:
+1. Ask the agent for a journal entry with an ordinary `session/prompt`
+   ("write where you are with journal_write"); Plasma LLM doesn't ask for one
+   before a new chat.
+2. Wait for `_plasmallm/turn` with `state: "ended"` for that chat. Sent
+   while the turn runs, the next step opens a new tab instead.
+3. `session/new {cwd, _meta: {plasmallm: {sameTab: true, journalEntries: 2}}}`
+   with the same `cwd`, and no `agent` (with `agent` it's always a new tab).
+
+Before version 32 both keys are ignored: the new chat opens as in version 25,
+with the usual 3 entries, so a device may send them to any version.
 
 ## Errors
 
@@ -1493,11 +1534,16 @@ note here.
   DroidACP): `_plasmallm/model_switch`, `_plasmallm/model_switch_answer`,
   the card in the history, and the `not_pending` error.
 - **31** (2026-12-05): files and the journal (above, "Files and the
-  journal"; the user's go, for a companion app's folder a character):
+  journal"; the user's go, for a companion app's folder for each character):
   `_plasmallm/put_file`, `_plasmallm/journal`, `session/new`'s
   `createFolder`, and the `outside_folder`, `hidden_path`, `exists`,
   `too_big` and `unwritable` errors. Nothing changes for a device that
   sends none of them.
+- **32** (2026-12-05): start fresh in the device's own tab (above, "Start
+  fresh in the device's own tab"; the user's go): `session/new`'s
+  `sameTab` and `journalEntries`, and a line in the laptop's tab when a
+  device starts a new chat there. Nothing changes for a device that sends
+  neither.
 
 ## Version 2: the tablet
 

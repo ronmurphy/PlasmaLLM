@@ -298,7 +298,7 @@ private:
     // Version 15: a new tab with that agent for the device, with the chat
     // `chatId` (empty: a new one); in front, or in the back (version 25).
     void openAgentTab(QWebSocket *socket, const QJsonValue &id, const QString &method, const QString &agentId, const QString &cwd,
-                      const QString &chatId, bool front);
+                      const QString &chatId, bool front, int journalEntries = 0);
     // Version 25: session/new, load and resume of a device that follows its own tab.
     void openOwnTab(QWebSocket *socket, const QJsonValue &id, const QString &method, const QJsonObject &params);
     // Opens a chat no tab has for it: in its own tab when nobody else uses
@@ -306,8 +306,9 @@ private:
     void openOwnChat(QWebSocket *socket, const QJsonValue &id, const QString &method, const QString &wanted, const QString &cwd,
                      const QString &agentId);
     // Whether a chat may replace the one in the device's own tab: not in
-    // front here, no other device follows it, and its agent isn't busy.
-    bool ownTabFree(QWebSocket *socket) const;
+    // front here (unless `evenInFront`, version 32's sameTab), no other
+    // device follows it, and its agent isn't busy.
+    bool ownTabFree(QWebSocket *socket, bool evenInFront = false) const;
     // The tab a device follows: its own (version 25), or the front tab.
     AgentSession *tabOf(const Client &client) const;
     // How many devices follow that tab.

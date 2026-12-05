@@ -17,7 +17,9 @@ on protocol 25, and for a while one on 24, connect as DroidACP would:
 - the tablet hears of a person's message in a chat it doesn't show
   (person_message), from the phone or the laptop, but not in its own;
 - a new chat, or a chat no tab has, reuses the device's own tab when it's
-  free, else opens in a new tab in the back (newTab);
+  free, else opens in a new tab in the back (newTab); with sameTab
+  (protocol 32) a new chat reuses it even in front on the laptop, though
+  not while another device follows it;
 - closing a tab a device follows moves it to the front tab, ending its turn.
 The window is saved as a screenshot, own_tab.png in the run's folder.
 """
@@ -153,6 +155,7 @@ Item {
                 say("closed");
             } },
             { until: () => go("shot"), then: () => {
+                check(tab(0).title !== "Roll some dice", "after a fresh start the tab drops the last chat's title: " + tab(0).title);
                 win.contentItem.grabToImage(r => { r.saveToFile("@WORK@/own_tab.png"); root.shotDone = true; });
             } },
             { until: () => shotDone, then: () => { say("done"); Qt.quit(); } },
@@ -345,6 +348,24 @@ def devices_part(work, log, alpha, beta):
     state = tablet.wait(lambda m: is_state(m, lambda s: s["sessionId"] == CHAT_A), what="the tablet's next tab")["params"]
     check(state["tabId"] == alpha_id and len(state["tabs"]) == 3 and [t["devices"] for t in state["tabs"]] == [1, 0, 1],
           "the tablet now follows the front tab; the phone stays on its own", state["tabs"])
+
+    print("Start fresh in the device's own tab (sameTab, protocol 32)")
+    result = phone.request("session/load", {"sessionId": CHAT_A, "cwd": alpha, "mcpServers": []})
+    check(result["_meta"]["plasmallm"]["tabId"] == alpha_id, "the phone joins the front tab, which the tablet follows too")
+    fresh_meta = {"plasmallm": {"sameTab": True, "journalEntries": 2}}
+    result = tablet.request("session/new", {"cwd": alpha, "mcpServers": [TABLET_ENTRY], "_meta": fresh_meta})
+    check(result["_meta"]["plasmallm"]["tabId"] not in (alpha_id, beta_id, other_tab) and result["_meta"]["plasmallm"].get("newTab") is True,
+          "with another device on that tab, sameTab still opens a new tab (newTab)", result["_meta"]["plasmallm"])
+    tablet_chat = result["sessionId"]
+    tablet.wait(lambda m: is_state(m, lambda s: s["sessionId"] == tablet_chat), what="the tablet's new tab")
+    phone.inbox.clear()
+    result = phone.request("session/new", {"cwd": alpha, "mcpServers": [], "_meta": fresh_meta})
+    fresh = result["sessionId"]
+    check(fresh != CHAT_A and result["_meta"]["plasmallm"]["tabId"] == alpha_id and "newTab" not in result["_meta"]["plasmallm"],
+          "alone on it, sameTab starts fresh in its own tab, though it's in front on the laptop", result["_meta"]["plasmallm"])
+    state = phone.wait(lambda m: is_state(m, lambda s: s["sessionId"] == fresh), what="the fresh chat's state")["params"]
+    check(state["tabs"][front_index(state)]["tabId"] == alpha_id and len(state["tabs"]) == 4, "no tab added; alpha's stays in front",
+          state["tabs"])
 
     go(work, "shot")
     phone.close()

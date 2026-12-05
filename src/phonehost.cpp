@@ -48,7 +48,7 @@ constexpr qint64 MaxBytesWaiting = 256 * 1024;
 
 // The companion protocol's version (docs/companion-protocol.md), sent as
 // _meta.plasmallm.protocol. It goes up whenever something is added or changed.
-constexpr int CompanionProtocolVersion = 31;
+constexpr int CompanionProtocolVersion = 32;
 // From this version a device follows a tab of its own, whichever is in front
 // here (docs/device-own-tab.md); before it, every device follows the front tab.
 constexpr int OwnTabVersion = 25;
@@ -1331,7 +1331,8 @@ void PhoneHost::openChat(QWebSocket *socket, const QJsonValue &id, const QString
     if (const QString agent = params.value(u"_meta").toObject().value(u"plasmallm").toObject().value(u"agent").toString();
         method == u"session/new"_s && !agent.isEmpty()) {
         QString cwd = expandHome(params.value(u"cwd").toString().trimmed());
-        openAgentTab(socket, id, method, agent, cwd.isEmpty() ? cwd : QDir::cleanPath(cwd), QString(), true);
+        openAgentTab(socket, id, method, agent, cwd.isEmpty() ? cwd : QDir::cleanPath(cwd), QString(), true,
+                     std::clamp(params.value(u"_meta").toObject().value(u"plasmallm").toObject().value(u"journalEntries").toInt(), 0, 3));
         return;
     }
     const QString asked = params.value(u"sessionId").toString();
@@ -1379,6 +1380,8 @@ void PhoneHost::openChat(QWebSocket *socket, const QJsonValue &id, const QString
         }
         waitForChat(socket, id, method, QString());
         note(u"%1 started a new chat"_s.arg(m_clients.value(socket).device));
+        m_session->setNextChatFromDevice(m_clients.value(socket).device,
+                                         std::clamp(params.value(u"_meta").toObject().value(u"plasmallm").toObject().value(u"journalEntries").toInt(), 0, 3));
         if (!sameFolder) {
             m_session->setWorkingDirectory(cwd);
             Q_EMIT folderOpened(cwd);
@@ -1510,14 +1513,19 @@ void PhoneHost::openOwnTab(QWebSocket *socket, const QJsonValue &id, const QStri
     client->openedOnce = true;
 
     if (method == u"session/new"_s) {
+        // Version 32: how many of its journal entries the new chat gets back.
+        const int entries = std::clamp(plasma.value(u"journalEntries").toInt(), 0, 3);
         // Another agent always gets a tab of its own; so does a new chat
-        // when someone else uses this device's tab (rule 1).
-        if (!agent.isEmpty() || !ownTabFree(socket)) {
-            openAgentTab(socket, id, method, agent.isEmpty() ? own->agentId() : agent, cwd, QString(), false);
+        // when someone else uses this device's tab (rule 1). sameTab (version
+        // 32): the device's "start fresh" may replace its tab's chat even in
+        // front here, since the person on both is the same; never a busy one.
+        if (!agent.isEmpty() || !ownTabFree(socket, plasma.value(u"sameTab").toBool())) {
+            openAgentTab(socket, id, method, agent.isEmpty() ? own->agentId() : agent, cwd, QString(), false, entries);
             return;
         }
         waitForChat(socket, id, method, QString());
         note(u"%1 started a new chat"_s.arg(client->device), own);
+        own->setNextChatFromDevice(client->device, entries);
         if (cwd != own->currentCwd()) {
             own->setWorkingDirectory(cwd);
             Q_EMIT folderOpened(cwd);
@@ -1654,7 +1662,7 @@ void PhoneHost::openOwnChat(QWebSocket *socket, const QJsonValue &id, const QStr
     openAgentTab(socket, id, method, sameAgent && own ? own->agentId() : agentId, cwd, wanted, false);
 }
 
-bool PhoneHost::ownTabFree(QWebSocket *socket) const
+bool PhoneHost::ownTabFree(QWebSocket *socket, bool evenInFront) const
 {
     const auto client = m_clients.constFind(socket);
     if (client == m_clients.cend()) {
@@ -1662,7 +1670,7 @@ bool PhoneHost::ownTabFree(QWebSocket *socket) const
     }
     // Not the one in front on the computer, nor one whose agent works.
     const AgentSession *own = tabOf(*client);
-    if (!own || own == m_session || own->isReplaying()) {
+    if (!own || (own == m_session && !evenInFront) || own->isReplaying()) {
         return false;
     }
     const AgentSession::Status status = own->status();
@@ -1764,7 +1772,7 @@ void PhoneHost::waitForChat(QWebSocket *socket, const QJsonValue &id, const QStr
 }
 
 void PhoneHost::openAgentTab(QWebSocket *socket, const QJsonValue &id, const QString &method, const QString &agentId, const QString &cwd,
-                             const QString &chatId, bool front)
+                             const QString &chatId, bool front, int journalEntries)
 {
     const auto client = m_clients.find(socket);
     if (m_tabSessions.isEmpty()) {
@@ -1811,6 +1819,9 @@ void PhoneHost::openAgentTab(QWebSocket *socket, const QJsonValue &id, const QSt
     if (!opened || !m_clients.contains(socket)) {
         sendError(socket, id, InternalErrorCode, u"Plasma LLM couldn't open a tab."_s, u"open_failed"_s);
         return;
+    }
+    if (chatId.isEmpty()) {
+        opened->setNextChatFromDevice(QString(), journalEntries); // its own tab, so no line about it
     }
     Q_EMIT folderOpened(folder);
     if (!front) {

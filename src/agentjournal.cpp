@@ -164,7 +164,10 @@ QString AgentSession::journalForTab(bool forNewChat, int *count, QString *newest
     // tab wrote (a tab keeps its name and agent).
     const QString source = u"tab %1 · %2"_s.arg(journalTab(), agentName());
     const QString chatId = m_sessionId;
-    const QList<Journal::Entry> own = Journal::newest(folder, EntriesBack, [&source, &chatId](const Journal::Entry &entry) {
+    // Fewer for a chat a device asked that of (companion protocol 32).
+    const int asked = chatId.isEmpty() ? 0 : ChatMemory::folderValue(effectiveCwd(), u"journalEntries:"_s + chatId).toInt();
+    const int wanted = asked >= 1 && asked < EntriesBack ? asked : EntriesBack;
+    const QList<Journal::Entry> own = Journal::newest(folder, wanted, [&source, &chatId](const Journal::Entry &entry) {
         return entry.source == source || (!chatId.isEmpty() && entry.chatId == chatId);
     });
     // The newest of another tab: always for a new chat, else when it's newer
