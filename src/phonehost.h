@@ -415,6 +415,19 @@ private:
     void onPutFileRequest(QWebSocket *socket, const QJsonValue &id, const QJsonObject &params);
     void onJournalRequest(QWebSocket *socket, const QJsonValue &id, const QJsonObject &params);
     static QString makeChatFolder(const QString &cwd);
+    // Version 33: a file of a chat's folder sent to a device, and a folder's
+    // list, straight from the disk (never through the agent).
+    void onGetFileRequest(QWebSocket *socket, const QJsonValue &id, const QJsonObject &params);
+    void onListFilesRequest(QWebSocket *socket, const QJsonValue &id, const QJsonObject &params);
+    // Where a device's path leads, for put_file, get_file and list_files.
+    struct DevicePath {
+        QString path; // clean and absolute
+        QString base; // the folder of the open chat it's in
+        AgentSession *tab = nullptr;
+        QString reason; // empty when allowed, else the error's reason
+        QString message;
+    };
+    DevicePath devicePath(QWebSocket *socket, const QString &requested);
     // phoneblast.cpp (version 24): blast_radius's card to the devices
     // following its chat, "Not a problem" from a device, and a mark to every
     // device following a chat in that folder.

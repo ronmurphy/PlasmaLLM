@@ -485,7 +485,9 @@ Run with `--help` for all options.
   inside the home folder (companion protocol 31), and start fresh in its own
   tab, even while that tab is in front on the laptop, with a set number of
   journal entries handed back (companion protocol 32; never while the agent
-  there is working). Settings → Pixel people →
+  there is working). It can fetch the files the agent saved in a chat's
+  folder, and list them, straight from the disk, never through the agent,
+  so no tokens go on them (companion protocol 33). Settings → Pixel people →
   "Switch tabs with" picks the tab bar and pixel people (the default), the
   tab bar only, or the pixel people only: then there's no tab bar, each
   person carries its project's name and the marks (the device badge, the
@@ -1208,8 +1210,10 @@ the phones in the tool's content, pictures only pointed to on the laptop
 pictures (and from the extra agent paths, which the agent adds to with
 `extra_paths` and the window saves), a project's to-do list read from a phone, with word when it
 changes, and files saved from a phone (refused outside a chat's folder,
-into hidden ones, through a link or over a file), the journal read, and a
-new chat's folder made only inside the home folder.
+into hidden ones, through a link or over a file), files sent to a phone
+and a folder's list (whole or in parts, with the same refusals, links into
+hidden folders among them), the journal read, and a new chat's folder made
+only inside the home folder.
 
 `tests/history_test.py` tests shorter histories for phones on long saved
 chats of the mock: a device that doesn't ask gets the whole history as
@@ -1545,7 +1549,7 @@ src/                       C++ QML plugin (io.github.plasmallm.backend); Qt only
   phonetablet.cpp          phone access's tablet: the "tablet" MCP server, passing calls to the tablet's companion
   phonefiles.cpp           the tablet's shared folder: list_files, get_file and put_file, copied in chunks
   phonetodo.cpp            a folder's to-do list for devices, read only, and word when it changes
-  phonestorage.cpp         files from devices into a chat's folder, a folder's journal, a new chat's folder made
+  phonestorage.cpp         files between devices and a chat's folder, a folder's list and journal, a new chat's folder made
   phonehistory.cpp         a chat's history for devices: all of it, or its last messages and earlier pages
   phoneblast.cpp           blast_radius's card for devices, and their "Not a problem"
   planusage.*              the Claude plan's use (5-hour session and week), from Claude's usage updates, for every tab

@@ -257,7 +257,7 @@ def run(work, project, other, log):
     init = a.initialize()
     meta = init["_meta"]["plasmallm"]
     check(init["agentInfo"]["name"] == "mock-agent" and init["authMethods"] == [], "the agent's initialize, no sign-in", init)
-    check(meta["cwd"] == project and meta["version"] and meta["protocol"] == 32,
+    check(meta["cwd"] == project and meta["version"] and meta["protocol"] == 33,
           "_meta.plasmallm says the folder, app version and protocol version", meta)
     sid = a.request("session/new", {"cwd": project, "mcpServers": []})["sessionId"]
     state = a.wait(lambda m: m.get("method") == "_plasmallm/state", what="state")["params"]
@@ -536,6 +536,78 @@ def run(work, project, other, log):
                  reason="invalid_params")
     expect_error("no path", lambda: b.request("_plasmallm/put_file", {"data": "eA=="}), reason="invalid_params")
     shutil.rmtree(os.path.join(project, "pics"))
+
+    print("Files to a device, and a folder's list (protocol 33)")
+    logs = os.path.join(project, "logs")
+    os.makedirs(os.path.join(logs, "old"))
+    os.makedirs(os.path.join(project, ".hidden"))
+    session = b"# Session 1\nLoot: a rope.\n"
+    for path, data in [(os.path.join(logs, "session-1.md"), session), (os.path.join(logs, "old", "session-0.md"), b"# Session 0\n"),
+                       (os.path.join(logs, ".secret"), b"x"), (os.path.join(project, ".hidden", "x.txt"), b"x"),
+                       (os.path.join(work, "outside.txt"), b"x")]:
+        with open(path, "wb") as f:
+            f.write(data)
+    os.symlink(work, os.path.join(logs, "away"))
+    os.symlink(os.path.join(project, ".hidden", "x.txt"), os.path.join(logs, "sneaky.txt"))
+    os.symlink(os.path.join(project, ".hidden"), os.path.join(logs, "sneaky"))
+    os.symlink(os.path.join(logs, "session-1.md"), os.path.join(logs, "latest.md"))
+    got = b.request("_plasmallm/get_file", {"path": "logs/session-1.md"})
+    check(got["path"] == os.path.join(logs, "session-1.md") and base64.b64decode(got["data"]) == session
+          and got["bytes"] == len(session) and got["offset"] == 0
+          and re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z", got["modified"]),
+          "a device gets a file of the chat's folder, with its size and when it changed", {k: v for k, v in got.items() if k != "data"})
+    part = b.request("_plasmallm/get_file", {"path": os.path.join(logs, "session-1.md"), "offset": 2, "length": 7})
+    check(base64.b64decode(part["data"]) == session[2:9] and part["bytes"] == len(session) and part["offset"] == 2,
+          "or a part of it, by offset and length", part)
+    tail = b.request("_plasmallm/get_file", {"path": "logs/session-1.md", "offset": len(session) - 3, "length": 100})
+    check(base64.b64decode(tail["data"]) == session[-3:], "a part past the end stops at the end", tail)
+    linked = b.request("_plasmallm/get_file", {"path": "logs/latest.md"})
+    check(base64.b64decode(linked["data"]) == session, "through a link that stays in the folder", linked["path"])
+    for what, params, reason in [("not out of the folder with ..", {"path": "../outside.txt"}, "outside_folder"),
+                                 ("not from a folder no chat is open in", {"path": os.path.join(work, "outside.txt")}, "outside_folder"),
+                                 ("not through a link that leads out", {"path": "logs/away/outside.txt"}, "outside_folder"),
+                                 ("not a hidden file", {"path": "logs/.secret"}, "hidden_path"),
+                                 ("not through a link into a hidden folder", {"path": "logs/sneaky.txt"}, "hidden_path"),
+                                 ("not a file that isn't there", {"path": "logs/none.md"}, "not_found"),
+                                 ("not a folder", {"path": "logs"}, "invalid_params"),
+                                 ("no path", {}, "invalid_params"),
+                                 ("not a negative offset", {"path": "logs/session-1.md", "offset": -1}, "invalid_params"),
+                                 ("not an offset past the end", {"path": "logs/session-1.md", "offset": 999}, "invalid_params"),
+                                 ("not a length over 32 MB", {"path": "logs/session-1.md", "length": 32 * 1024 * 1024 + 1}, "invalid_params")]:
+        expect_error(what, lambda: b.request("_plasmallm/get_file", params), reason=reason)
+    expect_error("put_file isn't let through a link into a hidden folder either",
+                 lambda: b.request("_plasmallm/put_file", {"path": "logs/sneaky/new.txt", "data": "eA=="}), reason="hidden_path")
+    check(not os.path.exists(os.path.join(project, ".hidden", "new.txt")), "and wrote nothing there")
+    with open(os.path.join(project, "big.bin"), "wb") as f:
+        f.truncate(32 * 1024 * 1024 + 1)  # sparse: no 32 MB written
+    expect_error("a file over 32 MB, whole", lambda: b.request("_plasmallm/get_file", {"path": "big.bin"}), reason="too_big")
+    big = b.request("_plasmallm/get_file", {"path": "big.bin", "offset": 32 * 1024 * 1024 - 2, "length": 10})
+    check(base64.b64decode(big["data"]) == b"\0\0\0" and big["bytes"] == 32 * 1024 * 1024 + 1, "but in parts, yes", big)
+    os.remove(os.path.join(project, "big.bin"))
+
+    listed = b.request("_plasmallm/list_files", {"path": "logs"})
+    entries = {e["name"]: e for e in listed["entries"]}
+    check(listed["path"] == logs and [e["name"] for e in listed["entries"]] == ["latest.md", "old", "session-1.md"]
+          and listed["truncated"] is False,
+          "list_files: a folder's files and folders, without hidden ones or links leading out or into one", listed)
+    check(entries["session-1.md"] == {"name": "session-1.md", "type": "file", "bytes": len(session), "modified": got["modified"]}
+          and entries["old"]["type"] == "folder" and "bytes" not in entries["old"],
+          "each with its size and when it changed, as get_file says", entries)
+    deep = b.request("_plasmallm/list_files", {"path": logs, "recursive": True})
+    check([e["name"] for e in deep["entries"]] == ["latest.md", "old", "session-1.md", "old/session-0.md"],
+          "recursive: the folders' files too, named from the folder asked for", deep)
+    top = b.request("_plasmallm/list_files", {})
+    check(top["path"] == project and "logs" in [e["name"] for e in top["entries"]]
+          and not any(e["name"].startswith(".") for e in top["entries"]),
+          "no path: the device's tab's folder", top)
+    for what, params, reason in [("not a folder no chat is open in", {"path": work}, "outside_folder"),
+                                 ("not a hidden folder", {"path": ".hidden"}, "hidden_path"),
+                                 ("not a file", {"path": "logs/session-1.md"}, "invalid_params"),
+                                 ("not a folder that isn't there", {"path": "nope"}, "not_found")]:
+        expect_error("list_files: " + what, lambda: b.request("_plasmallm/list_files", params), reason=reason)
+    shutil.rmtree(logs)
+    shutil.rmtree(os.path.join(project, ".hidden"))
+    os.remove(os.path.join(work, "outside.txt"))
     said = ask('tool journal_write {"text": "Where I am: testing the journal from a device."}')
     check("Written in" in said, "the agent writes in the journal", said[-200:])
     journal = b.request("_plasmallm/journal", {})
@@ -720,7 +792,7 @@ def run(work, project, other, log):
         a.wait(is_ended, what="the app's turn ended")
     turn("tool devices {}")
     said = a.texts("agent_message_chunk")
-    check(f"Phone access: Listening on laptop:{PORT} (Tailscale, your devices only); companion protocol 32." in said
+    check(f"Phone access: Listening on laptop:{PORT} (Tailscale, your devices only); companion protocol 33." in said
           and "- pixel: phone-test 1, a plain ACP client, connected at" in said and "- tablet: phone-test 1" in said
           and "shows the chat in front here" in said,
           "the agent's devices tool lists the devices with their app, protocol and chat", said[-700:])

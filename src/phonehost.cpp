@@ -48,7 +48,7 @@ constexpr qint64 MaxBytesWaiting = 256 * 1024;
 
 // The companion protocol's version (docs/companion-protocol.md), sent as
 // _meta.plasmallm.protocol. It goes up whenever something is added or changed.
-constexpr int CompanionProtocolVersion = 32;
+constexpr int CompanionProtocolVersion = 33;
 // From this version a device follows a tab of its own, whichever is in front
 // here (docs/device-own-tab.md); before it, every device follows the front tab.
 constexpr int OwnTabVersion = 25;
@@ -1142,6 +1142,14 @@ void PhoneHost::onRequest(QWebSocket *socket, const QJsonValue &id, const QStrin
     }
     if (method == u"_plasmallm/journal"_s) {
         onJournalRequest(socket, id, params); // version 31
+        return;
+    }
+    if (method == u"_plasmallm/get_file"_s) {
+        onGetFileRequest(socket, id, params); // version 33
+        return;
+    }
+    if (method == u"_plasmallm/list_files"_s) {
+        onListFilesRequest(socket, id, params); // version 33
         return;
     }
     // The tab this device follows: its own (version 25), or the front tab.

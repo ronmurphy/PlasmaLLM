@@ -5,7 +5,9 @@ How a companion app (DroidACP) talks to PlasmaLLM's phone access
 docs link here. The plan and its reasons are in
 [phone-companion-plan.md](phone-companion-plan.md).
 
-**Current version: 32** (2026-12-05): a device's "start fresh" in its own
+**Current version: 33** (2026-12-05): files of a chat's folder sent to a
+device (`_plasmallm/get_file`) and a folder's list (`_plasmallm/list_files`),
+below, in "Files and the journal". Version 32 (2026-12-05): a device's "start fresh" in its own
 tab, even while that tab is in front on the laptop (`sameTab`), and how many
 journal entries the new chat gets back (`journalEntries`), below. Version 31
 (2026-12-05): files from a device into a chat's
@@ -115,6 +117,7 @@ agent process. The phone is a second screen for the chat open in PlasmaLLM.
 | `_plasmallm/break` | Version 19: a tab's pixel person to the break room or back (see "The break room"). |
 | `_plasmallm/history` | Version 22: the page of the open chat's history before a cursor (see "Shorter history"). |
 | `_plasmallm/put_file`, `_plasmallm/journal` | Version 31: a file saved into a chat's folder, and a folder's journal (see "Files and the journal"). |
+| `_plasmallm/get_file`, `_plasmallm/list_files` | Version 33: a file of a chat's folder, and a folder's list (see "Files and the journal"). |
 | anything else | Error `-32601` (`unsupported`). |
 
 ### Folders (`cwd`)
@@ -740,7 +743,7 @@ an agent's tool, the user's editor, another device. Also when the list is
 made or deleted. A device that shows it asks again. Changes come about 0.3 s
 after the file settles; another file in the folder changing sends nothing.
 
-## Files and the journal (version 31)
+## Files and the journal (versions 31 and 33)
 
 For a companion app that keeps a folder for each thing it works on (the
 user's idea, 2026-12-05: one folder a character, with notes, session logs
@@ -748,13 +751,21 @@ and pictures from the phone). A device could already ask the agent to
 write files; these save what the agent can't, such as a picture it has
 only seen, and show what the agents wrote in the project's journal.
 
+Files go both ways over this connection only, never through the agent: an
+agent reading or writing a file for a device would spend its tokens on it
+(the user's rule). So a device asks the agent to save something, then
+fetches it with `get_file` itself.
+
+All three file methods take a `path` relative to the device's tab's folder,
+or absolute (`~` is expanded), and only inside the folder of a chat open in
+one of PlasmaLLM's tabs, or a folder in it. Never a hidden file or folder (a
+part starting with a dot below the chat's folder: `.git`, `.claude`,
+`.env`), and never through a link that leads out of the chat's folder or
+into a hidden one (from version 33; in version 31 `put_file` checked only
+the links leading out).
+
 **`_plasmallm/put_file {path, data, overwrite?}`** saves a file:
-- `path`: relative to the device's tab's folder, or absolute (`~` is
-  expanded). It must be inside the folder of a chat open in one of
-  PlasmaLLM's tabs, or a folder in it; missing folders are made.
-- Never into a hidden file or folder (a part starting with a dot below the
-  chat's folder: `.git`, `.claude`, `.env`), and never through a link that
-  leads out of the chat's folder.
+- `path`: as above; missing folders are made.
 - `data`: the file's bytes in base64, at most 32 MB.
 - `overwrite: true` replaces a file that's there; without it, that's an
   error.
@@ -763,6 +774,48 @@ only seen, and show what the agents wrote in the project's journal.
 - Errors: `invalid_params` (no path, data that isn't base64, a folder's
   path), `no_folder` (a relative path with no chat open), `outside_folder`,
   `hidden_path`, `exists`, `too_big` and `unwritable`.
+
+**`_plasmallm/get_file {path, offset?, length?}`** (version 33) sends a
+file:
+
+```json
+{"path": "/home/me/Characters/Ayla/logs/session-3.md", "bytes": 4210,
+ "modified": "2026-12-05T19:31:07.204Z", "offset": 0, "data": "IyBTZXNzaW9uIDMK…"}
+```
+
+- `data`: the file's bytes in base64; `bytes` is the whole file's size, and
+  `modified` when it last changed (UTC).
+- A whole file is at most 32 MB. `offset` and `length` (in bytes, `length`
+  at most 32 MB) ask for a part, of any file: a part past the end stops at
+  the end. A device whose WebSocket takes only small messages asks in parts;
+  when `modified` changes between parts, the file changed: start again.
+- The computer's log notes which device copied what (once a file, at
+  offset 0).
+- Errors: `invalid_params` (no path, a folder's path, an offset past the end
+  or a bad `offset` or `length`), `no_folder` (a relative path with no chat
+  open), `outside_folder`, `hidden_path`, `not_found`, `too_big` (a whole
+  file over 32 MB: ask in parts) and `unreadable`.
+
+**`_plasmallm/list_files {path?, recursive?}`** (version 33) lists a
+folder: no `path` (or an empty one) means the device's tab's folder.
+
+```json
+{"path": "/home/me/Characters/Ayla", "truncated": false,
+ "entries": [{"name": "logs", "type": "folder", "modified": "2026-12-05T19:31:07.204Z"},
+             {"name": "notes.md", "type": "file", "bytes": 812, "modified": "2026-12-05T18:02:44.019Z"}]}
+```
+
+- By name, without hidden files and folders, or links leading out of the
+  chat's folder or into a hidden one; `bytes` for files only. A link to a
+  file or folder in the chat's folder is listed as what it leads to.
+- `recursive: true` adds what's in the folders, after the folder's own
+  entries, named from the folder asked for (`logs/session-3.md`); links to
+  folders aren't followed into.
+- At most 2000 entries; `truncated: true` when there were more.
+- To see what's new, compare `modified` and `bytes` with the last list, and
+  fetch only the files that changed.
+- Errors: `invalid_params` (a file's path), `no_folder`, `outside_folder`,
+  `hidden_path`, `not_found` and `unreadable`.
 
 **`_plasmallm/journal {cwd?, limit?}`** reads a folder's project journal,
 the one the agents keep with `journal_write` and the Journal side tab
@@ -1299,14 +1352,14 @@ the message (which is for people, and may change). Some also name a chat in
 | `open_failed` | -32603 | the chat couldn't be opened, or took too long | the new chat PlasmaLLM started instead, if it did |
 | `open_elsewhere` | -32602 | `session/load` or `resume` of a chat another Claude has open (version 3, sent to every client; see "A chat open in another Claude"). Data also has `requested` and `elsewhere` | the chat the computer stays on (from version 25, the device's own tab's) |
 | `close_failed` | -32603 | the other Claude didn't exit within 10 s of a retry with `openElsewhere: "close"` (version 3). Same data as `open_elsewhere` | the chat the computer stays on (from version 25, the device's own tab's) |
-| `not_found` | -32602 | `session/load` or `resume` of a chat that isn't in the agent's list for that folder (deleted, or never saved); the computer stays on its chat. `_plasmallm/history` with a cursor from another chat or an earlier opening, or for a chat that isn't open (version 22): open the chat again | the chat asked for |
+| `not_found` | -32602 | `session/load` or `resume` of a chat that isn't in the agent's list for that folder (deleted, or never saved); the computer stays on its chat. `_plasmallm/history` with a cursor from another chat or an earlier opening, or for a chat that isn't open (version 22): open the chat again. `_plasmallm/get_file` or `list_files` of a file or folder that isn't there (version 33) | the chat asked for (not for files) |
 | `not_pending` | -32602 | `_plasmallm/model_switch_answer` for a card that no longer takes that answer (version 30) | |
-| `outside_folder` | -32602 | `_plasmallm/put_file` to a path outside every open chat's folder, or through a link leading out (version 31) | |
-| `hidden_path` | -32602 | `_plasmallm/put_file` into a hidden file or folder (version 31) | |
+| `outside_folder` | -32602 | `_plasmallm/put_file` to a path outside every open chat's folder, or through a link leading out (version 31); `get_file` and `list_files` the same (version 33) | |
+| `hidden_path` | -32602 | `_plasmallm/put_file` into a hidden file or folder (version 31), or through a link into one (version 33); `get_file` and `list_files` the same (version 33) | |
 | `exists` | -32602 | `_plasmallm/put_file` over a file without `overwrite` (version 31) | |
 | `unwritable` | -32603 | `_plasmallm/put_file` couldn't save the file (version 31) | |
 | `turn_error` | -32603 | the turn ended with an error (the chat on the computer says more) | |
-| `invalid_params` | -32602 | no `sessionId`, an empty prompt; `_plasmallm/blast_not_a_problem` without a `key`, or with a `notAProblem` that isn't a boolean (version 24); `_plasmallm/model_switch_answer` without a `key` or with another `choice` (version 30); `/all` or `/msg` with nothing to send, with blocks other than its text, or in the widget (version 29) | the chat |
+| `invalid_params` | -32602 | no `sessionId`, an empty prompt; `_plasmallm/blast_not_a_problem` without a `key`, or with a `notAProblem` that isn't a boolean (version 24); `_plasmallm/model_switch_answer` without a `key` or with another `choice` (version 30); `/all` or `/msg` with nothing to send, with blocks other than its text, or in the widget (version 29); `_plasmallm/put_file`, `get_file` or `list_files` without what they need, or with a folder's path for a file (or a file's for a folder) (versions 31, 33) | the chat (not for files) |
 | `unknown_tab` | -32602 | `/msg` naming no tab, or a word that is no tab's name first; the message names the tabs (version 29) | the chat |
 | `unsupported` | -32601 | a method PlasmaLLM doesn't take from a phone; a new agent tab in the widget (version 15); `break` in the widget (version 19) | |
 | `unknown_agent` | -32602 | `session/new` with an `agent` not in `_plasmallm/agents` (version 15) | |
@@ -1314,8 +1367,8 @@ the message (which is for people, and may change). Some also name a chat in
 | `no_tab` | -32602 | `show_tab` or `close_tab` (version 15), or `break` (version 19), with a `tabId` no tab has | |
 | `last_tab` | -32602 | `close_tab` of the window's last tab (version 15) | |
 | `tab_not_closed` | -32603 | the window didn't close the tab (version 15) | |
-| `too_big` | -32602 | `_plasmallm/todo` of a list over 256 KB (version 17); `_plasmallm/put_file` of a file over 32 MB (version 31) | |
-| `unreadable` | -32603 | `_plasmallm/todo` of a list PlasmaLLM couldn't read; the message says why (version 17) | |
+| `too_big` | -32602 | `_plasmallm/todo` of a list over 256 KB (version 17); `_plasmallm/put_file` of a file over 32 MB (version 31); `_plasmallm/get_file` of a whole file over 32 MB: ask in parts (version 33) | |
+| `unreadable` | -32603 | `_plasmallm/todo` of a list PlasmaLLM couldn't read; the message says why (version 17); `_plasmallm/get_file` or `list_files` that couldn't read the file or folder (version 33) | |
 
 Errors from the agent itself (`session/list`, `session/set_config_option`)
 pass through as the agent gave them, without a `reason`.
@@ -1544,6 +1597,11 @@ note here.
   `sameTab` and `journalEntries`, and a line in the laptop's tab when a
   device starts a new chat there. Nothing changes for a device that sends
   neither.
+- **33** (2026-12-05): files to a device (above, "Files and the journal";
+  the user's go, for the same companion app, with the rule that files never
+  go through the agent): `_plasmallm/get_file`, whole or in parts, and
+  `_plasmallm/list_files`, and `not_found` and `unreadable` for them.
+  `put_file` now also refuses a link into a hidden folder (`hidden_path`).
 
 ## Version 2: the tablet
 
