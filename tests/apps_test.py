@@ -140,6 +140,13 @@ def run(work, project, log):
     text = finish(prompt("app characters roll {}"))
     check("no HTTP MCP server characters" in text, "a chat has no app's tools before an app offers them", text)
 
+    print("A tablet is connected")
+    tablet = Phone(OWN_TABLET, "tablet")
+    tablet.request("initialize", init_params(34))
+    tablet.request("session/resume", {"sessionId": sid, "cwd": project, "_meta": {"plasmallm": {"declareOnly": True}},
+                                      "mcpServers": [{"type": "acp", "name": "Test tablet", "serverId": "test:tablet"}]})
+    check(notes("offers its tablet").count("offers its tablet to the agent") == 1, "the tablet is offered")
+
     print("The app offers its tools: they're read first, while the chat waits")
     opening = app.send_request("session/load", {"sessionId": sid, "cwd": project, "mcpServers": [app_entry()]})
     first = app.wait(is_mcp, 10, "initialize")
@@ -163,6 +170,9 @@ def run(work, project, log):
     check(st["apps"] == {"characters": {"on": True, "tools": 3}}, "_plasmallm/state says how the app is doing here", st["apps"])
     tab = next(t for t in st["tabs"] if t["sessionId"] == sid)
     check(tab.get("apps") == [], "the chat that was open before has no app's tools (a chat's tools are fixed as it starts)", tab)
+    line = notes("offers its tablet")
+    check(line.count("offers its tablet to the agent") == 1, "an app's tools aren't taken for a tablet: the real one stays", line)
+    tablet.close()
     line = notes("tools for the agent")
     check("Character Companion (characters) has 3 tools for the agent; left out: a tool whose name isn't" in line
           and "words (its inputSchema isn't an object's)" in line, "the log says what was kept and what was left out", line)

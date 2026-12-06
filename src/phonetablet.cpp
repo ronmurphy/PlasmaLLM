@@ -325,8 +325,12 @@ void PhoneHost::declareTablet(QWebSocket *socket, const QJsonObject &params)
     QJsonObject entry;
     const QJsonArray servers = params.value(u"mcpServers").toArray();
     for (const QJsonValue &server : servers) {
-        if (server.toObject().value(u"type").toString() == u"acp"_s) {
-            entry = server.toObject();
+        const QJsonObject candidate = server.toObject();
+        const QString kind = candidate.value(u"kind").toString();
+        // Another kind is an app's own tools (phoneapps.cpp), not a tablet:
+        // taking it here would push the real tablet out.
+        if (candidate.value(u"type").toString() == u"acp"_s && (kind.isEmpty() || kind == u"tablet"_s)) {
+            entry = candidate;
             break;
         }
     }
