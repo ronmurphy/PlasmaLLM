@@ -429,6 +429,80 @@ Item {
             }
         }
 
+        // The agent's suggested switch of model (TASKLIST item 68, the
+        // user's sketch A): its card's choices kept in view while it waits,
+        // since a long reply pushes the card up out of sight.
+        Banner {
+            id: switchStrip
+            readonly property var pending: pane.session.pendingSwitch
+            readonly property string phase: pending.state || ""
+            // Not while the card's own buttons are in view: it would only
+            // repeat them. Checked again as the chat scrolls or grows.
+            readonly property bool cardInView: {
+                const top = messages.contentY;
+                const bottom = top + messages.height;
+                const key = pending.key || "";
+                if (key.length === 0 || messages.count < 0) {
+                    return false;
+                }
+                const rows = messages.contentItem.children;
+                for (let i = 0; i < rows.length; ++i) {
+                    const row = rows[i];
+                    if (row.kind === "switch" && row.requestKey === key && row.visible) {
+                        const end = row.y + row.height; // where its buttons are
+                        return end <= bottom && end - Kirigami.Units.gridUnit * 2 >= top;
+                    }
+                }
+                return false;
+            }
+            Layout.fillWidth: true
+            Layout.leftMargin: Kirigami.Units.largeSpacing
+            Layout.rightMargin: Kirigami.Units.largeSpacing
+            shown: phase.length > 0 && !cardInView
+            animate: pane.motion
+            type: "info"
+            iconName: "view-refresh"
+            text: phase === "ask"
+                  ? ((switchStrip.pending.why || "").length > 0
+                     ? i18n("%1 suggests going on with %2, after compacting. Why: %3", switchStrip.pending.agent || i18n("The agent"),
+                            switchStrip.pending.target, switchStrip.pending.why)
+                     : i18n("%1 suggests going on with %2, after compacting.", switchStrip.pending.agent || i18n("The agent"),
+                            switchStrip.pending.target))
+                : phase === "compacting" ? i18n("Compacting when the turn ends, then switching to %1.", switchStrip.pending.target)
+                : phase === "waiting" ? i18n("Switches to %1 at the next compaction.", switchStrip.pending.target)
+                : phase === "switching" ? i18n("Switching to %1…", switchStrip.pending.target)
+                : ""
+
+            QQC2.Button {
+                visible: switchStrip.phase === "ask"
+                text: i18n("Compact now and switch")
+                highlighted: true
+                onClicked: pane.session.answerModelSwitch(switchStrip.pending.key, "now")
+            }
+            QQC2.Button {
+                visible: switchStrip.phase === "ask"
+                text: i18n("Later")
+                onClicked: pane.session.answerModelSwitch(switchStrip.pending.key, "later")
+                QQC2.ToolTip.text: i18n("Switch at the next compaction")
+                QQC2.ToolTip.visible: hovered
+                QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+            }
+            QQC2.Button {
+                visible: switchStrip.phase === "ask"
+                text: i18n("Keep")
+                onClicked: pane.session.answerModelSwitch(switchStrip.pending.key, "keep")
+                QQC2.ToolTip.text: i18n("Keep %1", switchStrip.pending.current || "")
+                QQC2.ToolTip.visible: hovered
+                QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+            }
+            QQC2.Button {
+                visible: switchStrip.phase === "waiting"
+                text: i18n("Cancel")
+                icon.name: "dialog-cancel"
+                onClicked: pane.session.answerModelSwitch(switchStrip.pending.key, "keep")
+            }
+        }
+
         // The agent's wake_me: it ended its turn and waits to be woken.
         Banner {
             Layout.fillWidth: true

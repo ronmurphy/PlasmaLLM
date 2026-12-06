@@ -458,12 +458,19 @@ void PhoneHost::followTabletTurns(AgentSession *session, QObject *context)
     const auto its = [session](const TabletCall &call) {
         return call.session == session;
     };
-    connect(session, &AgentSession::cancelRequested, context, [this, its] {
+    // Version 34: and its calls to apps' tools, such as a proposal held
+    // until the player answers.
+    const auto itsApp = [session](const AppCall &call) {
+        return call.session == session;
+    };
+    connect(session, &AgentSession::cancelRequested, context, [this, its, itsApp] {
         endTabletCalls(u"The user stopped the turn."_s, its);
+        endAppCalls(u"The user stopped the turn."_s, itsApp);
     });
     // Only left over when the turn was stopped.
-    connect(session, &AgentSession::turnFinished, context, [this, its] {
+    connect(session, &AgentSession::turnFinished, context, [this, its, itsApp] {
         endTabletCalls(u"The turn ended."_s, its);
+        endAppCalls(u"The turn ended."_s, itsApp);
     });
 }
 

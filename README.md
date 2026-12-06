@@ -667,6 +667,17 @@ Run with `--help` for all options.
   a strip above the message box says what it's doing, with Stop. The tablet plan
   covers all three apps; the protocol is version 2 of
   [docs/companion-protocol.md](docs/companion-protocol.md).
+- **An app's own tools for the agent**: an app on your phone or tablet,
+  such as a character sheet companion, can offer the agent its own tools
+  (its sheet, dice, a change you approve in the app) once you say yes in
+  the app. Plasma LLM reads them over the app's connection, remembers them,
+  and every chat that starts from then on gets them as an MCP server named
+  after the app's kind (`characters`), with the app's own notes on how to
+  use them, marked as the app's words. Calls go to the app as they come, one
+  waiting for your answer in the app doesn't hold up the others, and a Stop
+  ends them. While the app is away its tools say so. Settings → Phone and
+  tablet lists the apps: look at their tools, untick one to keep it from
+  the agent, or Forget it. Companion protocol 34.
 - **Pixel people** (the user's design, drawn by DroidACP): each tab's agent
   as a small pixel person, posed by what it's doing (thinking, reading, on
   the laptop, asking for an approval, asleep when idle), with its agent as a
@@ -744,7 +755,7 @@ Run with `--help` for all options.
   - **Tools:** agent screenshots, and the agent in the terminal
   - **Pixel people:** tab bar, pixel people or both, daily clothes, and
     each agent's look
-  - **Phone and tablet:** phone access (with its port), and the tablet
+  - **Phone and tablet:** phone access (with its port), the tablet, and the apps that offered their own tools (look, turn off, Forget)
 
 ### Agent tools
 
@@ -910,7 +921,10 @@ installed with the app; the window finds it next to its own program.
   a compaction starts the prompt cache over anyway, so switching then costs
   only the summary, while switching in the middle of a long chat reads all
   of it again at full price. The pick isn't kept for later chats, as one in
-  the model menu is. A phone or tablet shows the same card and can answer
+  the model menu is. While the suggestion waits, a strip above the message
+  box repeats it with the same buttons (one line with Cancel once you chose
+  the next compaction), so it can't scroll out of view; it survives a
+  restart of the app. A phone or tablet shows the same card and can answer
   it (companion protocol 30); nothing waits for one.
 - **`code_map`** (`name`, `file`, or `unused: true` with `under`, a folder;
   nothing for an overview): a map of the project's code, read-only. `name`
@@ -1241,6 +1255,19 @@ DroidACP being turned away. The strip above the message box is screenshotted
 while a call runs and in the next turn, and the file cards at the end, and kept in a
 `/tmp/plasmallm-tablet-shots-*` folder for a look.
 
+`tests/apps_test.py` tests an app's own tools (companion protocol 34) with
+a fake app on a fake phone, which answers Plasma LLM's `initialize` and
+`tools/list`, then the agent's calls (prompt lines like
+`app characters roll {}`): the read, with the chat being opened waiting
+for it; what is kept of the app's tools and what's left out; calls with
+their chat, folder and caller; answers and errors passed on; calls side by
+side; a time limit per tool; Stop; a changed tool list; declarations
+refused; a failed read retried; another connection taking the app over;
+and the app leaving. A second run, after a restart, drives the window:
+the remembered tools in a chat started before the app is back, Settings'
+list (screenshot `apps-settings.png` in a `/tmp/plasmallm-apps-shots-*`
+folder), turning the app off, and Forget.
+
 `tests/agents_test.py` tests tabs with other agents from a phone (companion
 protocol 15), with the mock agent as both Claude and "Mock Codex" (an agent
 of the user's own) and a small registry of its own, so nothing is fetched:
@@ -1286,7 +1313,9 @@ until a pick; "Compact now and switch" (the app's `/compact`, then the
 model, then the effort); "Switch at the next compaction" (after the turn the
 agent compacted in by itself, to an effort only the new model has); "Keep";
 a model the menu lacks refused; the agent told of each switch with its next
-message (screenshots `switch-card.png`, `switch-waiting.png`). And for
+message (screenshots `switch-card.png`, `switch-waiting.png`); the strip
+above the message box, and its Later; a suggestion kept across restarts
+(asking, then waiting, then done after the next compaction). And for
 devices (protocol 30), with a stand-in phone: the card on every change of
 state, a device's answers (`not_pending`, `invalid_params`,
 `not_open_chat`), a newer suggestion replacing a waiting one, the cards in
@@ -1548,6 +1577,8 @@ src/                       C++ QML plugin (io.github.plasmallm.backend); Qt only
   agentcatalog.*           the agents a tab can run: Claude, the ACP Registry's (agents/registry.json built in), the user's own
   phonetablet.cpp          phone access's tablet: the "tablet" MCP server, passing calls to the tablet's companion
   phonefiles.cpp           the tablet's shared folder: list_files, get_file and put_file, copied in chunks
+  phoneapps.cpp            apps' own tools (protocol 34): an MCP server per app, passing calls to its companion
+  companionapps.*          the apps that offered their tools, remembered (apps.json), for Settings and new chats
   phonetodo.cpp            a folder's to-do list for devices, read only, and word when it changes
   phonestorage.cpp         files between devices and a chat's folder, a folder's list and journal, a new chat's folder made
   phonehistory.cpp         a chat's history for devices: all of it, or its last messages and earlier pages
@@ -1585,6 +1616,7 @@ preview/                   plasmallm-preview: the UI in a normal window, with sa
 tests/mock_agent.py        scripted ACP agent for testing
 tests/phone_test.py        headless test of phone access (with tests/fake_tailscale.py)
 tests/tablet_test.py       headless test of the tablet tools, with a fake tablet companion
+tests/apps_test.py         headless test of an app's own tools (companion protocol 34), with a fake app
 tests/elsewhere_test.py    headless test of reopening and History for a chat another Claude has open
 tests/tabs_test.py         headless test of the window's tabs, with a phone following the one in front
 tests/own_tab_test.py      headless test of devices each following their own tab (companion protocol 25)

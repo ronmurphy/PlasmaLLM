@@ -100,6 +100,9 @@ class AgentSession : public QObject
     // The agent's wake_me: when it asked to be woken ("" when it didn't),
     // and the terminal ("yours" or "own") whose command the pane watches.
     Q_PROPERTY(QString wakeDescription READ wakeDescription NOTIFY wakeChanged)
+    // The agent's suggested switch while it isn't final (ask, compacting,
+    // waiting, switching): key, state, agent, target, current, why; {} else.
+    Q_PROPERTY(QVariantMap pendingSwitch READ pendingSwitch NOTIFY pendingSwitchChanged)
     Q_PROPERTY(QString wakeTerminal READ wakeTerminal NOTIFY wakeChanged)
     Q_PROPERTY(QString sessionTitle READ sessionTitle NOTIFY sessionChanged)
     Q_PROPERTY(QVariantList modes READ modes NOTIFY modesChanged)
@@ -299,6 +302,12 @@ public:
     bool tabletListed() const
     {
         return m_tabletListed;
+    }
+    // Version 34: the apps whose MCP servers this chat listed as it started
+    // (their kinds), from phone access.
+    QStringList appsListed() const
+    {
+        return m_appsListed;
     }
     QString environment() const
     {
@@ -748,6 +757,7 @@ public:
     // (compact, then switch), "later" (at the next compaction), "keep".
     // False when the card no longer takes that answer (devices: not_pending).
     Q_INVOKABLE bool answerModelSwitch(const QString &key, const QString &choice);
+    QVariantMap pendingSwitch() const;
     Q_INVOKABLE void authenticate(const QString &methodId);
     // Runs a "terminal" auth method in a terminal emulator (e.g. Claude login).
     Q_INVOKABLE bool runTerminalLogin(const QString &methodId);
@@ -798,6 +808,7 @@ Q_SIGNALS:
     // switch, when its card is added and when its state changes; kept in
     // sessionLog() at its place with its latest state.
     void switchCardChanged(const QJsonObject &params);
+    void pendingSwitchChanged();
     void blastMarked(const QString &folder, const QString &key, bool notAProblem);
     void environmentChanged();
     void workingDirectoryChanged();
@@ -1056,7 +1067,11 @@ private:
     void runModelSwitch();
     void finishModelSwitch(const QString &outcome, bool switched);
     void setSwitchCard(const QString &state, const QString &outcome = {});
-    void publishSwitchCard();
+    void publishSwitchCard(bool add = false);
+    // Kept with the chat until it's done, kept or replaced, so a restart or
+    // another chat in between doesn't lose it.
+    void saveModelSwitch();
+    void restoreModelSwitch();
     QString switchTarget() const;
     // One line about journal_write, once, for an agent toured before the
     // journal existed; or "". Its ChatMemory key (per agent and folder).
@@ -1276,6 +1291,7 @@ private:
     bool m_supportsSystemPrompt = false;
     bool m_supportsHttpMcp = false;
     bool m_tabletListed = false;
+    QStringList m_appsListed;
     bool m_welcomeAgents = true;
     bool m_tellLastChat = true;
     bool m_dailyClothes = true;

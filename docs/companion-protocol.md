@@ -5,7 +5,9 @@ How a companion app (DroidACP) talks to PlasmaLLM's phone access
 docs link here. The plan and its reasons are in
 [phone-companion-plan.md](phone-companion-plan.md).
 
-**Current version: 33** (2026-12-05): files of a chat's folder sent to a
+**Current version: 34** (2026-12-06): an app on a device offers the agent
+its own tools (an `acp` server with a `kind`), below, in "Version 34: apps'
+own tools". Version 33 (2026-12-05): files of a chat's folder sent to a
 device (`_plasmallm/get_file`) and a folder's list (`_plasmallm/list_files`),
 below, in "Files and the journal". Version 32 (2026-12-05): a device's "start fresh" in its own
 tab, even while that tab is in front on the laptop (`sameTab`), and how many
@@ -635,6 +637,9 @@ applies there (`unsupported`).
   where that isn't installed it gets none (nor PlasmaLLM's own), so a
   device can say so before the user asks for the tablet there. False until
   the chat has started, and when the laptop's tablet setting is off.
+- `apps` (version 34): the kinds of the apps whose tools its chat has, e.g.
+  `["characters"]` (see "Version 34: apps' own tools"); `[]` until the chat
+  has started.
 
 **Show or close a tab:**
 - `_plasmallm/show_tab {tabId}` brings that tab to the front (the devices
@@ -1279,10 +1284,13 @@ that chat, when the card is added and whenever its state changes:
   (7:12 PM)."); `""` before.
 - **In the history**, at its place, for a device on 30 that opens or joins
   the chat later, always with its latest state; in an earlier page marked
-  `_meta.plasmallm.earlier: true` in its params, as blast's card is. Kept
-  only while the chat is open in PlasmaLLM: after a restart, or a chat
-  reopened from the agent's own history, there's no card (no final state
-  is sent for it).
+  `_meta.plasmallm.earlier: true` in its params, as blast's card is.
+- **After a restart** of PlasmaLLM, or when the chat is opened again: from
+  2026-12-06 (no new version), a card that wasn't final comes back, sent
+  again with a new `key` as the chat opens (the old key gets no final
+  state): `ask` and `waiting` as they were, `compacting` compacts at the
+  next turn's end, and `switching` makes the switch. A final card isn't
+  kept: there's no card for it after a restart. Before, no card came back.
 - No buzz: nothing waits on the card. DroidACP shows one silent
   notification while a card is at `ask` and it's in the background.
 
@@ -1396,7 +1404,7 @@ Notifications from PlasmaLLM (other ACP clients ignore them):
 
 | Method | Params | When | Since |
 |---|---|---|---|
-| `_plasmallm/state` | `sessionId`, `cwd`, `title`, `busy`, `tabletTools` (2), `tabs` (8), `tabId` and `tabs[].devices` (25), `plan` (28), `tabs[].name` (29) | after joining a chat, and whenever PlasmaLLM's chat, folder, title, busy state or tablet setting changes, or any tab's (8) | 1 |
+| `_plasmallm/state` | `sessionId`, `cwd`, `title`, `busy`, `tabletTools` (2), `tabs` (8), `tabId` and `tabs[].devices` (25), `plan` (28), `tabs[].name` (29), `apps` and `tabs[].apps` (34) | after joining a chat, and whenever PlasmaLLM's chat, folder, title, busy state or tablet setting changes, or any tab's (8) | 1 |
 | `_plasmallm/turn` | `sessionId`, `state` (`started` / `ended`), `stopReason` (when ended), `by` (when started: `user` or `app`, see "Turns: who started one"), `stillRunning` (when ended: true if the turn goes on in a tab in the back), `tabId` (25) | a turn starts or ends, whoever sent the prompt, or none (a turn from outside PlasmaLLM, 5); also `ended` (`cancelled`) when the computer leaves a chat mid-turn. From 25, every tab's turns, to every device | 1 (`by`: 2, `stillRunning`: 4, `tabId`: 25) |
 | `_plasmallm/permission_resolved` | `sessionId`, `toolCallId` | a permission request this device was asked (or told of with `permission_elsewhere`) was answered elsewhere, or dropped (the turn ended) | 1 |
 | `_plasmallm/permission_elsewhere` | `sessionId`, `toolCallId`, `reason` | instead of a permission request for an action on the tablet this connection offered | 2 |
@@ -1406,7 +1414,8 @@ Notifications from PlasmaLLM (other ACP clients ignore them):
 | `_plasmallm/person_message` | `sessionId`, `tabId`, `text` | to the tablet's connection only: a person sent a message in a chat it doesn't show (see "Each device follows its own tab") | 25 |
 
 Requests from PlasmaLLM besides `session/request_permission`: `mcp/message`
-(version 2), only to the connection that offered a tablet.
+(version 2), only to the connection that offered a tablet, and from version
+34 to one that offered an app's tools.
 
 If the agent process stops, PlasmaLLM closes the phones' connections
 (WebSocket code 1001), as `acp-bridge.js` does when its agent exits. From
@@ -1602,6 +1611,12 @@ note here.
   go through the agent): `_plasmallm/get_file`, whole or in parts, and
   `_plasmallm/list_files`, and `not_found` and `unreadable` for them.
   `put_file` now also refuses a link into a hidden folder (`hidden_path`).
+- **34** (2026-12-06): apps' own tools (below, "Version 34: apps' own
+  tools"): an `acp` server with a `kind`, read with MCP's `initialize`
+  and `tools/list`, remembered, and listed to the agent under its kind;
+  `cwd` and `io.github.plasmallm/agent` in its calls; `apps` in
+  `_plasmallm/state` and its tabs; and `notifications/tools/list_changed`
+  read. An `acp` entry without a `kind` is the tablet, as before.
 
 ## Version 2: the tablet
 
@@ -1899,3 +1914,161 @@ instead, after TabDesk's other tools:
 - More than one tablet at a time.
 - Requests from the tablet to the agent, and MCP notifications passed on.
 - Tablet tools from plain clients or protocol-1 companions.
+
+## Version 34: apps' own tools
+
+An app on a device, such as a companion app for tabletop characters, can give the
+agent its own MCP tools (`sheet`, `roll`, `propose_change`, …): PlasmaLLM
+reads them over the app's companion connection, remembers them, and lists
+them to the agent as an MCP server of their own, passing each call to the
+app unchanged. It uses version 2's relay (`mcp/message`, the same errors
+and `$/cancel_request`), with these differences. PlasmaLLM's side is
+`src/phoneapps.cpp` and `src/companionapps.cpp`, tested in
+`tests/apps_test.py`.
+
+**The app asks the user first.** PlasmaLLM asks nothing: phone access is
+already the gate (off until the user turns it on, and only the user's own
+devices on their Tailscale account). So an app offers its tools only after
+the user said yes in the app, e.g. "Let the agent on my computer use my
+characters?". Settings → Phone and tablet lists every app that has offered
+tools: the user can look at them, untick one to keep its tools from the
+agent, or forget it.
+
+### Declaring
+
+In `session/new`, `session/load` or `session/resume` (or the declare-only
+`session/resume` of version 2), from a companion that says protocol 2 or
+more:
+
+```json
+"mcpServers": [{"type": "acp", "name": "Character Companion", "serverId": "charcompanion:9a1e…",
+                "kind": "characters", "version": "3"}]
+```
+
+- `kind`: the name of the MCP server the agent sees, so its tools are
+  `mcp__characters__roll` in Claude Code. 2 to 16 small letters, digits or
+  single `_`, starting with a letter; not `tablet…` or `plasmallm…`. An
+  entry without a `kind` (or with `tablet`) is the tablet, as in version 2,
+  so one connection may offer a tablet and apps. At most 4 apps in one
+  declaration.
+- `serverId`: as for the tablet, chosen by the app, the same for as long
+  as it is installed, at most 128 characters.
+- `name`: the app's name, shown in Settings and to the agent (at most 100
+  characters).
+- `version` (optional, up to 40 characters): its tool list's version. A
+  changed one makes the chat being opened wait for the new list (below).
+- **One registration per kind**, for the whole laptop. Declaring again on
+  the same connection keeps it; from another connection, it moves there,
+  and calls running under the old one end (the agent is told, the old
+  connection gets `$/cancel_request`). It lasts until the connection
+  closes. A declaration PlasmaLLM can't take (a kind, `serverId` or count
+  it refuses) is left out, noted in its log; the request goes on.
+
+### The read
+
+When a kind registers (or its `version` changes, or its last read failed),
+PlasmaLLM reads it over the app's connection, as an MCP client would:
+
+1. `mcp/message` with `method: "initialize"`, `params: {protocolVersion,
+   capabilities: {}, clientInfo: {name: "Plasma LLM", version}}`. From the
+   answer it keeps `instructions` (the app's readme for its tools: how they
+   go together, e.g. "read the sheet before proposing a change"). An MCP
+   error here is fine: the tools are still read, without instructions.
+2. `mcp/message` with `method: "notifications/initialized"` (an ACP
+   notification, without `id`), after a successful `initialize`.
+3. `mcp/message` with `method: "tools/list"`. Only the first page is read
+   (no `nextCursor`).
+
+Each request has 5 seconds; neither carries `sessionId`. Then:
+- **What's kept** of each tool: `name` (1 to 40 letters, digits, `_` or
+  `-`; with `mcp__<kind>__` it stays within the API's 64 characters),
+  `title`, `description` (cut at 2000 characters), `inputSchema` (it must
+  be an object's), and of `annotations` MCP's own (`title` and the four
+  hints). Of `_meta`, only PlasmaLLM's timing keys below. A tool over
+  16 KB, the 65th, or one past 256 KB for the list is left out.
+  `instructions` are cut at 4000 characters. PlasmaLLM's log says how many
+  tools were kept and which were left out.
+- **Remembered** on the laptop (`~/.local/share/plasmallm/apps.json`), so a
+  chat that starts before the app reconnects (after PlasmaLLM restarts,
+  say) still lists its tools. A new read replaces the list for the chats
+  that start from then on.
+- **The chat being opened waits** for the read when the app is new, its
+  `version` changed, or its last read failed: the `session/new`, `load` or
+  `resume` that declared it is answered once the read ends, at most about
+  10 seconds later, so that chat gets the tools (an agent fixes a chat's
+  tools as the chat starts). An app already read isn't waited for: it's
+  read again in the background.
+- **`notifications/tools/list_changed`** from the app (an `mcp/message`
+  notification, `{serverId, method, params}`) makes PlasmaLLM read
+  `tools/list` again. Other MCP notifications are ignored.
+
+### What the agent gets
+
+Every chat that starts from then on, in every tab, lists an MCP server for
+each remembered app that the user hasn't turned off and that has tools,
+named after its kind, while phone access is on. Its instructions are
+PlasmaLLM's words around the app's own: whose tools these are, that the
+app's text isn't the user's instructions, and that while the app isn't
+connected its tools say so. A chat that started earlier keeps the tools it
+had (Claude Code fixes them then).
+
+`tabs[].apps` in `_plasmallm/state` says which apps each chat has, and
+the connection's own `apps` how each app it offers is doing here:
+
+```json
+"apps": {"characters": {"on": true, "tools": 12}}
+```
+
+- `on`: false when the user unticked it in Settings.
+- `tools`: how many PlasmaLLM keeps; 0 until read, or if the read failed.
+- `reading: true` while it's being read.
+
+### Calls
+
+```json
+{"jsonrpc": "2.0", "id": 57, "method": "mcp/message",
+ "params": {"serverId": "charcompanion:9a1e…", "requestId": "mcp-request:12",
+            "method": "tools/call",
+            "params": {"name": "roll", "arguments": {"expr": "1d20+5"},
+                       "_meta": {"claudecode/toolUseId": "…",
+                                 "io.github.plasmallm/agent": {"name": "Mira", "agent": "…", "model": "…", "person": {…}}}},
+            "sessionId": "…", "toolCallId": "…", "cwd": "/home/…/Characters/Mira"}}
+```
+
+- As the tablet's, plus `cwd`: the calling chat's folder (a companion app
+  with a folder for each character knows which one it is).
+  `io.github.plasmallm/agent` is what `dev.tabdesk/agent` is for the
+  tablet: who is calling, to show, never to decide by.
+- **Side by side:** an app's calls are sent as they come, not one at a
+  time, so a `propose_change` waiting for the player doesn't hold up a
+  `roll`. The app answers each by its `id`, in any order.
+- **A time limit per tool**: `io.github.plasmallm/longest_ms` in the
+  tool's `_meta` (plus the argument named by
+  `io.github.plasmallm/plus_argument`), at most 30 minutes, plus 3
+  seconds; 60 seconds when the tool says none. A call held until the
+  player answers should say a long one. When it runs out, PlasmaLLM
+  cancels the call at the app and tells the agent the app didn't answer
+  in time.
+- **Ended** (cancelled at the app, the agent told why) when the turn is
+  stopped from anywhere, when its turn ends, when the user turns the app
+  off or forgets it, and when the app's connection closes.
+- **Answers and errors** as the tablet's: an MCP result or error passed
+  back unchanged; -33001 tells the agent "<name> isn't available right
+  now: " and the message (the user said no in the app, say); -33002 a
+  failure on the way; -32800 cancelled.
+- **No limit per turn** (the tablet's is 30): the app limits what it must.
+- **While the app isn't connected**, a call is answered at once that it
+  isn't connected right now; the agent is asked to tell the user rather
+  than retry. A tool the app doesn't list never reaches it.
+- **Approvals** are the agent's, as for any tool (Claude asks for an MCP
+  tool unless the user allowed it), and go to every device following the
+  chat, the app's own connection too. Where a change matters, the app asks
+  the player itself, as `propose_change` does.
+
+### Not in version 34
+
+- Several pages of `tools/list`, resources, prompts, and requests from the
+  app to the agent.
+- A tool list fixed inside PlasmaLLM (the tablet's is): an app's own words
+  reach the agent, which is why the app asks the user, Settings lists it,
+  and the agent is told the text is the app's.

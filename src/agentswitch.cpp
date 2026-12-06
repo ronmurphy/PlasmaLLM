@@ -10,10 +10,12 @@
 // model first, since the effort's choices depend on it.
 
 #include "agentsession.h"
+#include "chatmemory.h"
 #include "chatmodel.h"
 #include "mcpserver.h"
 
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QLocale>
 #include <QTime>
 #include <QTimer>
@@ -119,6 +121,20 @@ QString label(const QString &model, const QString &effort)
 {
     return effort.isEmpty() ? model : u"%1 at %2"_s.arg(model, effort);
 }
+}
+
+QVariantMap AgentSession::pendingSwitch() const
+{
+    if (!m_modelSwitch || m_modelSwitch->card.isEmpty()
+        || !QStringList{u"ask"_s, u"compacting"_s, u"waiting"_s, u"switching"_s}.contains(m_modelSwitch->state)) {
+        return {};
+    }
+    return {{u"key"_s, m_modelSwitch->key},
+            {u"state"_s, m_modelSwitch->state},
+            {u"agent"_s, m_modelSwitch->card.value(u"agent").toString()},
+            {u"target"_s, switchTarget()},
+            {u"current"_s, m_modelSwitch->card.value(u"current").toString()},
+            {u"why"_s, m_modelSwitch->card.value(u"why").toString()}};
 }
 
 QString AgentSession::switchTarget() const
@@ -251,6 +267,7 @@ void AgentSession::compactionSeen()
 {
     if (m_modelSwitch && m_modelSwitch->approved && !m_modelSwitching) {
         m_modelSwitch->armed = true;
+        saveModelSwitch();
     }
 }
 
@@ -265,11 +282,12 @@ void AgentSession::setSwitchCard(const QString &state, const QString &outcome)
     publishSwitchCard();
 }
 
-void AgentSession::publishSwitchCard()
+void AgentSession::publishSwitchCard(bool add)
 {
     if (!m_modelSwitch || m_sessionId.isEmpty() || m_modelSwitch->card.isEmpty()) {
         return;
     }
+    saveModelSwitch();
     QJsonObject card = m_modelSwitch->card;
     card.insert(u"sessionId"_s, m_sessionId);
     card.insert(u"state"_s, m_modelSwitch->state);
@@ -285,10 +303,103 @@ void AgentSession::publishSwitchCard()
             kept = true;
         }
     }
-    if (!kept && m_modelSwitch->state == u"ask"_s) {
+    if (!kept && (add || m_modelSwitch->state == u"ask"_s)) {
         m_sessionLog.append(entry);
     }
     Q_EMIT switchCardChanged(card);
+    Q_EMIT pendingSwitchChanged();
+}
+
+namespace
+{
+const QStringList OpenStates{u"ask"_s, u"waiting"_s, u"compacting"_s, u"switching"_s};
+QString savedName(const QString &sessionId)
+{
+    return u"modelSwitch:"_s + sessionId;
+}
+}
+
+void AgentSession::saveModelSwitch()
+{
+    if (m_sessionId.isEmpty()) {
+        return;
+    }
+    if (!m_modelSwitch || !OpenStates.contains(m_modelSwitch->state)) {
+        ChatMemory::setFolderValue(effectiveCwd(), savedName(m_sessionId), QString());
+        return;
+    }
+    const QJsonObject saved{{u"model"_s, m_modelSwitch->model},
+                            {u"modelName"_s, m_modelSwitch->modelName},
+                            {u"effort"_s, m_modelSwitch->effort},
+                            {u"effortName"_s, m_modelSwitch->effortName},
+                            {u"instructions"_s, m_modelSwitch->instructions},
+                            {u"approved"_s, m_modelSwitch->approved},
+                            {u"armed"_s, m_modelSwitch->armed},
+                            {u"state"_s, m_modelSwitch->state},
+                            {u"card"_s, m_modelSwitch->card}};
+    ChatMemory::setFolderValue(effectiveCwd(), savedName(m_sessionId), QString::fromUtf8(QJsonDocument(saved).toJson(QJsonDocument::Compact)));
+}
+
+void AgentSession::restoreModelSwitch()
+{
+    if (m_modelSwitch || m_sessionId.isEmpty()) {
+        return;
+    }
+    const QString cwd = effectiveCwd();
+    const QJsonObject saved = QJsonDocument::fromJson(ChatMemory::folderValue(cwd, savedName(m_sessionId)).toUtf8()).object();
+    if (saved.isEmpty()) {
+        return;
+    }
+    const auto forget = [this, cwd] {
+        ChatMemory::setFolderValue(cwd, savedName(m_sessionId), QString());
+    };
+    ModelSwitch restored;
+    restored.model = saved.value(u"model").toString();
+    restored.modelName = saved.value(u"modelName").toString();
+    restored.effort = saved.value(u"effort").toString();
+    restored.effortName = saved.value(u"effortName").toString();
+    restored.instructions = saved.value(u"instructions").toString();
+    restored.approved = saved.value(u"approved").toBool();
+    restored.armed = saved.value(u"armed").toBool();
+    restored.card = saved.value(u"card").toObject();
+    const QString state = saved.value(u"state").toString();
+    const QJsonObject modelOption = optionOf(m_configOptionsJson, u"model"_s);
+    const QJsonObject effortOption = optionOf(m_configOptionsJson, u"thought_level"_s);
+    // Already on it (chosen by hand meanwhile), or nothing usable: done with.
+    if (restored.model.isEmpty() || restored.card.isEmpty() || !OpenStates.contains(state) || (state != u"ask"_s && !restored.approved)
+        || (modelOption.value(u"currentValue").toString() == restored.model
+            && (restored.effort.isEmpty() || effortOption.value(u"currentValue").toString() == restored.effort))) {
+        forget();
+        return;
+    }
+    // A key of this run's, and what runs now.
+    restored.key = u"switch-%1"_s.arg(++m_switchCards);
+    restored.card.insert(u"key"_s, restored.key);
+    restored.card.insert(u"current"_s,
+                         label(modelOption.isEmpty() ? modelName() : currentName(modelOption),
+                               effortOption.isEmpty() ? QString() : currentName(effortOption)));
+    // Compacted already (or switching when the app stopped): switch now.
+    // Approved "now" and not yet compacted: compact now, as asked.
+    if (state == u"switching"_s) {
+        restored.armed = true;
+    }
+    restored.state = state == u"ask"_s ? state : (state == u"compacting"_s && !restored.armed ? state : u"waiting"_s);
+    m_modelSwitch = restored;
+    QVariantMap details = restored.card.toVariantMap();
+    details.remove(u"key"_s);
+    details.remove(u"agent"_s);
+    m_chat->appendSwitch(restored.key, restored.card.value(u"agent").toString(), details);
+    if (restored.state != u"ask"_s) {
+        m_chat->setSwitchState(restored.key, restored.state, {});
+    }
+    publishSwitchCard(true);
+    appendLog(u"Kept from before: the suggested switch to %1 (%2)"_s.arg(switchTarget(), restored.state));
+    if (restored.armed) {
+        runModelSwitch();
+    } else if (restored.state == u"compacting"_s) {
+        m_compactRequested = restored.instructions;
+        QTimer::singleShot(0, this, &AgentSession::maybeCompact);
+    }
 }
 
 void AgentSession::runModelSwitch()

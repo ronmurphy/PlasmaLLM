@@ -31,7 +31,9 @@ and shows the result as a tool call. `tablet screen {}` does the same on the
 server named "tablet" (asking permission first for open_app and the actions,
 tap, type, swipe, scroll and key, as Claude Code would); lines starting `tablet& ` run side by side, each 0.3 s after the last.
 Such a prompt's `tool` lines go in order with them (e.g. a screenshot while a
-tablet call runs).
+tablet call runs). `app characters roll {}` calls the tool `roll` on the
+server named "characters", an app's on a device (companion protocol 34);
+`app& ` lines run side by side.
 
 Run the preview against it:
     build/bin/plasmallm-preview --command "python3 $PWD/tests/mock_agent.py" --cwd /some/dir
@@ -704,6 +706,27 @@ def run_prompt(msg):
         chunk(sid, "agent_message_chunk", "Done.")
         return finish(sid, session, "end_turn")
 
+    # "app KIND TOOL {...}": a tool of an app on a device (companion protocol
+    # 34), on the MCP server named KIND; "app& " lines run side by side, each
+    # 0.3 s after the last.
+    app_lines = [line for line in text.splitlines() if line.startswith(("app ", "app& "))]
+    if app_lines:
+        threads = []
+        for n, line in enumerate(app_lines, 1):
+            together, kind, rest = line.split(" ", 2)
+            name, _, args = rest.strip().partition(" ")
+            call = (sid, t(n), name, json.loads(args) if args.strip() else {}, kind, "claude", True)
+            if together == "app&":
+                threads.append(threading.Thread(target=call_client_tool, args=call))
+                threads[-1].start()
+                time.sleep(0.3)
+            else:
+                call_client_tool(*call)
+        for thread in threads:
+            thread.join()
+        chunk(sid, "agent_message_chunk", "Done.")
+        return finish(sid, session, "end_turn")
+
     # "tablet~": asked for as Antigravity asks (no Claude _meta, "Run mcp_tablet_tap").
     tablet_lines = [line for line in text.splitlines() if line.startswith(("tablet ", "tablet& ", "tablet~ "))]
     if tablet_lines:
@@ -1059,8 +1082,9 @@ def mcp_selftest(server):
     sys.stderr.flush()
 
 
-def call_client_tool(sid, tool_id, name, args, server_name=None, style="claude"):
-    """Calls a tool on the client's MCP server, shown as a tool call like Claude's adapter does."""
+def call_client_tool(sid, tool_id, name, args, server_name=None, style="claude", show_instructions=False):
+    """Calls a tool on the client's MCP server, shown as a tool call like Claude's adapter does
+    (with show_instructions, the server's instructions said in the chat first)."""
     # An agent without HTTP takes only the stdio servers (no "type", as ACP has them).
     servers = [s for s in mcp_servers.get(sid, []) if (s.get("type") == "http" if HTTP_MCP else "command" in s)
                and (server_name is None or s.get("name") == server_name)]
@@ -1088,6 +1112,8 @@ def call_client_tool(sid, tool_id, name, args, server_name=None, style="claude")
         mcp_selftest(server)
     if server_name:  # so tests can see the list in the chat
         chunk(sid, "agent_message_chunk", f"\n({server_name} tools: {', '.join(names)})\n")
+    if show_instructions:
+        chunk(sid, "agent_message_chunk", f"\n({server_name} instructions: {init['result'].get('instructions', '')})\n")
     tool_name = f"mcp__{server['name']}__{name}"
     # MOCK_ASK_APP_TOOLS=1: asks for the app's own tools too, as Claude's adapter does in Manual mode.
     asks = (server["name"] == "tablet" and name in TABLET_ACTIONS) or (server["name"] == "plasmallm" and bool(os.environ.get("MOCK_ASK_APP_TOOLS")))

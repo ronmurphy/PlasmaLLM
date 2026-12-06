@@ -257,7 +257,7 @@ def run(work, project, other, log):
     init = a.initialize()
     meta = init["_meta"]["plasmallm"]
     check(init["agentInfo"]["name"] == "mock-agent" and init["authMethods"] == [], "the agent's initialize, no sign-in", init)
-    check(meta["cwd"] == project and meta["version"] and meta["protocol"] == 33,
+    check(meta["cwd"] == project and meta["version"] and meta["protocol"] == 34,
           "_meta.plasmallm says the folder, app version and protocol version", meta)
     sid = a.request("session/new", {"cwd": project, "mcpServers": []})["sessionId"]
     state = a.wait(lambda m: m.get("method") == "_plasmallm/state", what="state")["params"]
@@ -792,7 +792,7 @@ def run(work, project, other, log):
         a.wait(is_ended, what="the app's turn ended")
     turn("tool devices {}")
     said = a.texts("agent_message_chunk")
-    check(f"Phone access: Listening on laptop:{PORT} (Tailscale, your devices only); companion protocol 33." in said
+    check(f"Phone access: Listening on laptop:{PORT} (Tailscale, your devices only); companion protocol 34." in said
           and "- pixel: phone-test 1, a plain ACP client, connected at" in said and "- tablet: phone-test 1" in said
           and "shows the chat in front here" in said,
           "the agent's devices tool lists the devices with their app, protocol and chat", said[-700:])

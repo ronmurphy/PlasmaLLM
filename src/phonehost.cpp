@@ -1,5 +1,6 @@
 #include "phonehost.h"
 #include "appstatus.h"
+#include "companionapps.h"
 #include "noteboard.h"
 #include "pixelpeople.h"
 #include "planusage.h"
@@ -48,7 +49,7 @@ constexpr qint64 MaxBytesWaiting = 256 * 1024;
 
 // The companion protocol's version (docs/companion-protocol.md), sent as
 // _meta.plasmallm.protocol. It goes up whenever something is added or changed.
-constexpr int CompanionProtocolVersion = 33;
+constexpr int CompanionProtocolVersion = 34;
 // From this version a device follows a tab of its own, whichever is in front
 // here (docs/device-own-tab.md); before it, every device follows the front tab.
 constexpr int OwnTabVersion = 25;
@@ -115,6 +116,8 @@ PhoneHost::PhoneHost(QObject *parent)
     connect(PlanUsage::instance(), &PlanUsage::changed, this, [this] {
         m_tabsTimer.start();
     });
+    // Version 34: an app turned off or forgotten in Settings.
+    connect(CompanionApps::instance(), &CompanionApps::appTurnedOff, this, &PhoneHost::onAppTurnedOff);
 }
 
 void PhoneHost::activityChangedSoon()
@@ -919,6 +922,7 @@ void PhoneHost::onWebSocket()
                     m_departures.removeFirst();
                 }
                 tabletGone(socket);
+                appsGone(socket);
                 const bool readTodo = !it->todoFolders.isEmpty();
                 m_clients.erase(it);
                 if (readTodo) {
@@ -1024,10 +1028,12 @@ void PhoneHost::onMessage(QWebSocket *socket, const QString &text)
             onRequest(socket, message.value(u"id"), method, params);
         } else if (method == u"session/cancel"_s) {
             stopTurn(socket, params.value(u"sessionId").toString());
+        } else if (method == u"mcp/message"_s) {
+            onAppNotification(socket, params); // version 34: an app's MCP notification
         }
         return;
     }
-    if (onTabletAnswer(socket, message)) {
+    if (onTabletAnswer(socket, message) || onAppAnswer(socket, message)) {
         return;
     }
     // An answer to a permission request we passed on.
@@ -1313,10 +1319,16 @@ void PhoneHost::onRequest(QWebSocket *socket, const QJsonValue &id, const QStrin
     }
 }
 
-void PhoneHost::openChat(QWebSocket *socket, const QJsonValue &id, const QString &method, const QJsonObject &params)
+void PhoneHost::openChat(QWebSocket *socket, const QJsonValue &id, const QString &method, const QJsonObject &params, bool appsRead)
 {
     // A tablet offered here counts whatever happens to the request.
     declareTablet(socket, params);
+    // Version 34: so do apps' tools; a chat waits for those not known yet,
+    // so that it gets them (an agent fixes a chat's tools as it starts).
+    if (!appsRead && declareApps(socket, params)) {
+        m_heldOpens.append({socket, id, method, params});
+        return;
+    }
     // Version 31: a new chat's folder made, if the device asks, inside the
     // home folder (a companion app's folder for each character).
     if (method == u"session/new"_s && params.value(u"_meta").toObject().value(u"plasmallm").toObject().value(u"createFolder").toBool()) {
@@ -2096,6 +2108,8 @@ QJsonObject PhoneHost::stateJson(const Client &client) const
             // Whether its chat has the tablet's tools (an agent without HTTP
             // MCP servers doesn't), false until its chat has started.
             {u"tabletTools"_s, session->tabletListed()},
+            // Version 34: the apps whose tools its chat has (their kinds).
+            {u"apps"_s, QJsonArray::fromStringList(session->appsListed())},
             // Version 9: for the devices' pixel people.
             {u"agent"_s, QJsonObject{{u"name"_s, session->agentInfoName()}, {u"title"_s, session->agentInfoTitle()}}},
             {u"activity"_s, session->activity()},
@@ -2154,6 +2168,10 @@ QJsonObject PhoneHost::stateJson(const Client &client) const
     };
     if (ownTabs) {
         state.insert(u"tabId"_s, own->tabId());
+    }
+    // Version 34: the apps this device offers, and how each is doing here.
+    if (const QJsonObject apps = appsState(client); !apps.isEmpty()) {
+        state.insert(u"apps"_s, apps);
     }
     // Version 28: the account's Claude plan use, as the last Claude reply in
     // any tab gave it (the same for every tab, so not in each of tabs).

@@ -1,4 +1,5 @@
 #include "agentsession.h"
+#include "companionapps.h"
 #include "agentkeys.h"
 #include "agenttestwindow.h"
 #include "appstatus.h"
@@ -823,6 +824,13 @@ QString AgentSession::welcomeText() const
         lines << u"- The MCP server \"tablet\" uses the user's tablet (it runs TabDesk): reading its screen, opening the apps the user "
                  "allowed and, when they allow it, tapping and typing. Use it only when the user asks, and follow its own instructions."_s;
     }
+    // Companion protocol 34: apps on the user's devices that offered their own tools.
+    for (const QString &kind : std::as_const(m_appsListed)) {
+        const CompanionApps::App *app = CompanionApps::instance()->find(kind);
+        lines << u"- The MCP server \"%1\" is %2's, an app on one of the user's devices that offered you its tools (the user agreed "
+                 "in the app). Use it when the user asks or when it clearly helps, and follow its own instructions."_s
+                     .arg(kind, app && !app->name.isEmpty() ? app->name : kind);
+    }
     if (tools && !m_pixelPersonOffer.isEmpty()) {
         lines << u"- Pixel people: DroidACP draws each tab's agent as a small pixel person, posed by what it's doing. Choose your look "
                  "once with the pixel_person tool, as you see yourself."_s;
@@ -1246,6 +1254,7 @@ void AgentSession::resetSessionState()
     m_modelSwitching = false;
     m_afterSwitch = nullptr;
     m_switchNews.clear();
+    Q_EMIT pendingSwitchChanged();
     m_journalDue = m_journalReminded = m_journalCheckDue = m_journalBackDue = m_journalStartChecked = false;
     // Each chat's agent hears of its usage once per crossing.
     m_contextWarned = m_contextWarningDue = false;
@@ -1635,6 +1644,7 @@ void AgentSession::sessionBecameReady()
     Q_EMIT sessionChanged();
     Q_EMIT modesChanged();
     setStatus(Ready);
+    restoreModelSwitch(); // before a queued prompt, which waits for a switch it starts
     if (m_queuedPrompt) {
         const QJsonArray blocks = m_queuedPrompt->blocks;
         const bool byApp = m_queuedPrompt->byApp;
@@ -4183,6 +4193,7 @@ void AgentSession::setScreenshotFrugal(bool frugal)
 QJsonArray AgentSession::clientMcpServers()
 {
     m_tabletListed = false;
+    m_appsListed.clear();
     m_dressOffered = false;
     // ACP's agents all take MCP servers over stdio; HTTP is their choice. One
     // without it gets the same servers through the bridge, run over stdio.
@@ -4248,6 +4259,16 @@ QJsonArray AgentSession::clientMcpServers()
     if (tablet && tablet->listen()) {
         servers.append(entry(u"tablet"_s, tablet, tablet->tokenFor(this)));
         m_tabletListed = true;
+    }
+    // Apps on the user's devices that offered their own tools (companion
+    // protocol 34), likewise shared by the tabs, each with this chat's token.
+    if (m_phoneHost) {
+        for (const auto &[kind, server] : m_phoneHost->appServers()) {
+            if (server->listen()) {
+                servers.append(entry(kind, server, server->tokenFor(this)));
+                m_appsListed.append(kind);
+            }
+        }
     }
     return servers;
 }

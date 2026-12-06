@@ -168,6 +168,72 @@ def phone_run(stage):
         errors = [line for line in f.read().splitlines() if re.search(r"TypeError|ReferenceError|qml:.*[Ee]rror|\.qml:\d+", line)]
     check(not errors, "no QML errors (phone run)", errors[:5])
 
+def restart_run(stage):
+    """A suggestion outlives a restart: asking, then approved for later, then done at the agent's own compaction."""
+    alpha = os.path.join(stage, "alpha")
+    os.makedirs(alpha)
+
+    def opened():
+        app, log = start_app(stage, alpha)
+        wait_for_log(log, "phone access: Listening on laptop:%d" % PORT)
+        phone = Phone(OWN_PHONE, "phone")
+        sid = init(phone, 30)
+        phone.inbox.clear()
+        rid = phone.send_request("session/load", {"sessionId": sid, "cwd": alpha, "mcpServers": []})
+        phone.wait(lambda m: m.get("id") == rid and "method" not in m, 30, "the history")
+        return app, log, phone, sid
+
+    def stopped(app, phone):
+        phone.close()
+        app.terminate()
+        try:
+            app.wait(15)
+        except subprocess.TimeoutExpired:
+            app.kill()
+
+    app, log, phone, sid = opened()
+    try:
+        turn(phone, sid, 'tool compact_after_turn {"model": "sonnet", "effort": "low", "why": "The rest is renaming."}')
+        check([c["state"] for c in cards(phone)] == ["ask"], "before the restart: asking", cards(phone))
+    finally:
+        stopped(app, phone)
+
+    app, log, phone, first = opened()
+    try:
+        check(first == sid, "the same chat reopened", (first, sid))
+        shown = cards(phone)
+        check([c["state"] for c in shown] == ["ask"], "after a restart: the card is back, still asking", shown)
+        card = shown[-1] if shown else {}
+        check((card.get("target"), card.get("current"), card.get("why")) == ("Sonnet at Low", "Opus at High", "The rest is renaming."),
+              "with what it suggested, and what runs now", card)
+        check(phone.request("_plasmallm/model_switch_answer", {"sessionId": sid, "key": card.get("key"), "choice": "later"}) == {},
+              "and can be answered: later")
+    finally:
+        stopped(app, phone)
+
+    app, log, phone, sid = opened()
+    try:
+        check([c["state"] for c in cards(phone)] == ["waiting"], "after another restart: still waiting", cards(phone))
+        phone.inbox.clear()
+        turn(phone, sid, "autocompact")
+        deadline = time.time() + 20
+        while time.time() < deadline and not any(c["state"] in ("done", "failed") for c in cards(phone)):
+            settle(phone, 0.5)
+        states = [c["state"] for c in cards(phone)]
+        check(states[-1:] == ["done"], "switched after the agent's own compaction", states)
+    finally:
+        stopped(app, phone)
+
+    app, log, phone, sid = opened()
+    try:
+        check(not cards(phone), "once done, it's gone from the next start", cards(phone))
+    finally:
+        stopped(app, phone)
+    with open(log, errors="replace") as f:
+        errors = [line for line in f.read().splitlines() if re.search(r"TypeError|ReferenceError|qml:.*[Ee]rror|\.qml:\d+", line)]
+    check(not errors, "no QML errors (restart run)", errors[:5])
+
+
 HARNESS = r"""
 import QtQuick
 import io.github.plasmallm.backend
@@ -187,6 +253,15 @@ Item {
         return null;
     }
     function shown(text) { return !!findIn(win.contentItem, c => c.visible && typeof c.text === "string" && c.text.indexOf(text) >= 0); }
+    function shownCount(text) {
+        let n = 0;
+        const walk = item => {
+            if (item.visible && typeof item.text === "string" && item.text === text) ++n;
+            for (let k = 0; k < item.children.length; ++k) walk(item.children[k]);
+        };
+        walk(win.contentItem);
+        return n;
+    }
     function press(text) {
         const button = findIn(win.contentItem, c => c.visible && c.text === text && typeof c.clicked === "function");
         root.check(!!button, "the card has " + text);
@@ -200,6 +275,8 @@ Item {
     function chat() { return tab().session.chat.transcript(); }
     function count(text) { return chat().split(text).length - 1; }
     function ready() { return tab().session.status === AgentSession.Ready; }
+    // A reply that pushes the card up out of view.
+    readonly property string longReply: "say " + Array.from({length: 60}, (_, i) => "Line " + (i + 1)).join("\n\n")
     function shot(name, next) { win.contentItem.grabToImage(r => { r.saveToFile("@WORK@/" + name); root.stage = next; }); }
 
     Component.onCompleted: win = Qt.createComponent("file:@ROOT@/preview/Preview.qml").createObject(null)
@@ -223,6 +300,13 @@ Item {
                 root.check(root.shown("Keep Opus at High"), "keeping names what runs now");
                 root.check(root.option("model") === "opus" && root.option("effort") === "high", "nothing changed yet");
                 root.check(root.chat().indexOf("a card in the chat asks") >= 0, "the agent is told the user decides");
+                root.check(!root.shown("suggests going on with Sonnet at Low, after compacting. Why: The rest is renaming."),
+                           "the strip above the box stays hidden while the card is in view");
+                t.session.sendPrompt(root.longReply, []);
+            } else if (root.stage === 2 && root.ready() && root.count("Line 60") >= 2) {
+                root.stage = 20;
+                root.check(root.shown("suggests going on with Sonnet at Low, after compacting. Why: The rest is renaming."),
+                           "once a long reply pushes the card out of view, the strip asks");
                 root.shot("switch-card.png", 3);
             } else if (root.stage === 3) {
                 root.stage = 4;
@@ -233,14 +317,18 @@ Item {
                 root.check(root.shown("Switched to Sonnet at Low after compacting, as you approved"), "the card says so in one line");
                 root.check(root.chat().indexOf("Compacted the chat") >= 0, "the chat was compacted first");
                 root.check(!root.shown("Compact now and switch"), "its buttons are gone");
+                root.check(!root.shown("after compacting. Why:"), "and the strip");
                 t.session.sendPrompt('tool compact_after_turn {"model": "opus", "effort": "max"}', []);
             } else if (root.stage === 5 && root.ready() && root.count("switch (ask)") === 1) {
-                root.stage = 6;
+                root.stage = 50;
                 root.check(root.shown("Opus at Max"), "a level only the other model has is offered");
-                root.press("Switch at the next compaction");
+                t.session.sendPrompt(root.longReply, []);
+            } else if (root.stage === 50 && root.ready() && root.count("Line 60") >= 4) {
+                root.stage = 6;
+                root.press("Later"); // the strip's
             } else if (root.stage === 6 && root.count("switch (waiting)") === 1) {
                 root.stage = 7;
-                root.check(root.shown("Switches to Opus at Max at the next compaction."), "the card waits");
+                root.check(root.shownCount("Switches to Opus at Max at the next compaction.") >= 2, "the card and the strip wait"); // the card once, the strip twice (its text and its label)
                 root.check(root.shown("Cancel"), "with a Cancel");
                 root.check(root.option("model") === "sonnet", "nothing changed yet");
                 root.shot("switch-waiting.png", 8);
@@ -280,6 +368,8 @@ def main():
     print(f"Working in {stage}")
     print("On a device")
     phone_run(os.path.join(stage, "phone"))
+    print("Across restarts")
+    restart_run(os.path.join(stage, "restart"))
     print("In the window")
     work = os.path.join(stage, "chat")
     alpha = os.path.join(work, "alpha")

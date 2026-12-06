@@ -38,6 +38,8 @@ target_sources(plasmallmbackend PRIVATE
     todolist.cpp todolist.h
     phonehost.cpp phonehost.h
     phonetablet.cpp
+    phoneapps.cpp
+    companionapps.cpp companionapps.h
     phonefiles.cpp
     phonehistory.cpp
     phonestorage.cpp

@@ -119,6 +119,10 @@ public:
     // loads, whichever tab is in front (each with its own token, which says
     // whose a call is); nullptr while using a tablet is off.
     McpServer *tabletServer();
+    // Version 34: the MCP servers of apps on the devices that offered their
+    // own tools (phoneapps.cpp), by kind, for a chat starting now: those
+    // remembered, switched on and with tools, while phone access is on.
+    QList<std::pair<QString, McpServer *>> appServers();
     bool tabletApprovalsElsewhere() const
     {
         return m_tabletApprovalsElsewhere;
@@ -220,6 +224,8 @@ private:
         // Version 22: the history it asked for with its last session/load or
         // new: -1 none said (the whole of it), 0 "all", N the last N messages.
         int historyLimit = -1;
+        // Version 34: the apps it offers (their kinds).
+        QStringList appKinds;
     };
     // What phone access keeps of each tab's chat. Every tab's goes to the
     // devices following it (version 25); older devices see the front tab's.
@@ -261,6 +267,35 @@ private:
         // agent's callId: its answer goes to the transfer, not the agent.
         bool internal = false;
     };
+    // Version 34: an app on a device offering its own tools (phoneapps.cpp),
+    // while its connection lasts; CompanionApps remembers what was read.
+    struct LiveApp {
+        QPointer<QWebSocket> socket;
+        QString serverId;
+        QString name;
+        QString version; // of its tool list, as declared
+        QString readStep; // "initialize" or "tools/list" on its way
+        int readRequestId = 0;
+        bool holds = false; // chats being opened wait for this read
+        QString instructions; // from its initialize, until its list is read
+        std::shared_ptr<QTimer> readTimer;
+    };
+    // A call to an app's tool, sent and not answered yet.
+    struct AppCall {
+        QString kind;
+        int callId = 0; // on the app's MCP server
+        QString tool;
+        QPointer<AgentSession> session;
+        std::shared_ptr<QTimer> timer;
+    };
+    // A session/new, load or resume waiting for an app's tools to be read.
+    struct HeldOpen {
+        QPointer<QWebSocket> socket;
+        QJsonValue id;
+        QString method;
+        QJsonObject params;
+    };
+
     // The agent's list_files, get_file or put_file (phonefiles.cpp), done
     // with TabDesk's folder_* calls, one chunk at a time; one at a time.
     struct Transfer {
@@ -294,7 +329,8 @@ private:
     // ACP towards a phone.
     void onMessage(QWebSocket *socket, const QString &text);
     void onRequest(QWebSocket *socket, const QJsonValue &id, const QString &method, const QJsonObject &params);
-    void openChat(QWebSocket *socket, const QJsonValue &id, const QString &method, const QJsonObject &params);
+    // `appsRead`: its apps' tools were read (or couldn't be) while it waited.
+    void openChat(QWebSocket *socket, const QJsonValue &id, const QString &method, const QJsonObject &params, bool appsRead = false);
     // Version 15: a new tab with that agent for the device, with the chat
     // `chatId` (empty: a new one); in front, or in the back (version 25).
     void openAgentTab(QWebSocket *socket, const QJsonValue &id, const QString &method, const QString &agentId, const QString &cwd,
@@ -442,6 +478,29 @@ private:
     void watchTodoFolders();
     void sendTodoChanged();
 
+    // Apps' own tools (phoneapps.cpp). declareApps registers those offered
+    // and is true when the chat being opened should wait for their tools.
+    bool declareApps(QWebSocket *socket, const QJsonObject &params);
+    void readApp(const QString &kind, const QString &step);
+    void appReadEnded(const QString &kind, const QString &failure);
+    void releaseHeldOpens();
+    void appsGone(QWebSocket *socket);
+    McpServer *appServer(const QString &kind);
+    void onAppCall(const QString &kind, int callId, const QString &tool, const QJsonObject &arguments, const QJsonObject &meta);
+    void onAppCallCancelled(const QString &kind, int callId);
+    // True when `message` answered an app's call or read.
+    bool onAppAnswer(QWebSocket *socket, const QJsonObject &message);
+    // An MCP notification from an app (mcp/message without an id).
+    void onAppNotification(QWebSocket *socket, const QJsonObject &params);
+    void endAppCalls(const QString &text, const std::function<bool(const AppCall &)> &which);
+    void cancelAtApp(const QString &kind, int requestId);
+    // Turned off or forgotten in Settings.
+    void onAppTurnedOff(const QString &kind);
+    void replyToAgent(const AppCall &call, const QJsonObject &result);
+    int appTimeoutMs(const QString &kind, const QString &tool, const QJsonObject &arguments) const;
+    QString appName(const QString &kind) const;
+    QJsonObject appsState(const Client &client) const;
+
     // The tablet (phonetablet.cpp).
     void updateTabletServer();
     void declareTablet(QWebSocket *socket, const QJsonObject &params);
@@ -539,6 +598,11 @@ private:
     QSet<QString> m_tabletPermissions; // the tablet approvals waiting, in any tab (permissionId)
     std::optional<Transfer> m_transfer;
     QList<TabletCall> m_fileCalls; // file tool calls waiting for the transfer before them
+
+    QHash<QString, LiveApp> m_apps; // by kind
+    QHash<int, AppCall> m_appCalls; // by the mcp/message id
+    QHash<QString, McpServer *> m_appServers; // by kind, made when first listed
+    QList<HeldOpen> m_heldOpens;
 
     QFileSystemWatcher *m_todoWatcher = nullptr; // made when a device first reads a list
     QTimer m_todoTimer;
