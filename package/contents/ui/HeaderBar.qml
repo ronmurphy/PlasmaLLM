@@ -96,8 +96,9 @@ RowLayout {
         const mode = session.modes.find(m => m.id === session.currentModeId);
         return mode ? mode.name : modeId;
     }
-    // Modes in which the agent acts without asking first.
-    readonly property bool permissiveMode: ["acceptEdits", "auto", "dontAsk", "bypassPermissions"].indexOf(modeId) !== -1
+    // Modes in which the agent acts without asking first (Claude's acceptEdits,
+    // Antigravity's accept-edits, auto, dontAsk, bypassPermissions).
+    readonly property bool permissiveMode: ["acceptEdits", "accept-edits", "auto", "dontAsk", "bypassPermissions"].indexOf(modeId) !== -1
 
     readonly property color statusColor: {
         switch (session.status) {
