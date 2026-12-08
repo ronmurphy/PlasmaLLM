@@ -258,10 +258,10 @@ def first_run(stage, alpha, beta, log):
     print("Download-only agents, once their own programs are installed")
     installed = os.path.join(stage, ".local", "bin")  # the app looks there itself, as a desktop launcher's PATH often lacks it
     os.makedirs(installed, exist_ok=True)
-    for program, name in (("agy", "fake-agy"), ("fake-agent", "fake-agent")):
+    for program, name, extra in (("agy", "fake-agy", "--list-all-cwds"), ("fake-agent", "fake-agent", "")):
         path = os.path.join(installed, program)
         with open(path, "w") as f:
-            f.write(f'#!/bin/sh\necho "$@" > "{stage}/{program}-args"\nexec {MOCK} --agent-name {name}\n')
+            f.write(f'#!/bin/sh\necho "$@" > "{stage}/{program}-args"\nexec {MOCK} --agent-name {name} {extra}\n')
         os.chmod(path, 0o755)
     agents = {a["id"]: a for a in phone.request("_plasmallm/agents", {})["agents"]}
     check(agents["antigravity-acp"]["ready"] and "why" not in agents["antigravity-acp"]
@@ -275,6 +275,21 @@ def first_run(stage, alpha, beta, log):
         check(tab["agentId"] == agent_id and ran == args,
               f"{agent_id} runs as “{program} {args}”" + (" (Antigravity's CLI, not its download)" if program == "agy" else ""),
               (tab["agentId"], ran))
+        if agent_id == "antigravity-acp":
+            # Antigravity's session/list returns chats from every folder; both
+            # the phone's session/list and the desktop History keep only beta's.
+            phone.request("session/prompt", {"sessionId": opened["sessionId"], "prompt": [{"type": "text", "text": "busy 0.1"}]})
+            listed = phone.request("session/list", {"cwd": beta})["sessions"]
+            listed_ids = [s["sessionId"] for s in listed]
+            check(opened["sessionId"] in listed_ids and claude_chat not in listed_ids
+                  and all(s.get("cwd") == beta for s in listed),
+                  "session/list for devices filters out other folders' chats when an agent ignores cwd", listed)
+            time.sleep(0.5)  # let refreshSessions finish and log PREVIEW sessions
+            sessions_lines = [line for line in open(log, errors="replace") if "PREVIEW sessions:" in line]
+            desktop = json.loads(sessions_lines[-1].split("PREVIEW sessions:", 1)[1].strip()) if sessions_lines else []
+            desktop_ids = [s["sessionId"] for s in desktop]
+            check(opened["sessionId"] in desktop_ids and claude_chat not in desktop_ids,
+                  "desktop History filters out other folders' chats too", desktop)
         phone.request("_plasmallm/close_tab", {"tabId": tab["tabId"]})
         latest_state(phone, lambda s: len(s["tabs"]) == 2, "two tabs again")
 

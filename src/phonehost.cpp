@@ -1162,21 +1162,27 @@ void PhoneHost::onRequest(QWebSocket *socket, const QJsonValue &id, const QStrin
     AgentSession *tab = tabOf(*client);
     if (method == u"session/list"_s) {
         // Its tab's agent's chats.
+        const QString wantedCwd = params.value(u"cwd").toString();
         tab->forwardRequest(
             method,
             params,
-            [this, guard, id](const QJsonValue &result) {
-                // Titles without the app's first-message instructions.
+            [this, guard, id, wantedCwd](const QJsonValue &result) {
+                // Titles without the app's first-message instructions, and only
+                // chats for the requested folder (some agents ignore params.cwd).
                 QJsonObject page = result.toObject();
-                QJsonArray sessions = page.value(u"sessions").toArray();
-                for (qsizetype i = 0; i < sessions.size(); ++i) {
-                    QJsonObject entry = sessions.at(i).toObject();
+                QJsonArray filtered;
+                for (const QJsonValue &v : page.value(u"sessions").toArray()) {
+                    QJsonObject entry = v.toObject();
+                    const QString entryCwd = entry.value(u"cwd").toString();
+                    if (!wantedCwd.isEmpty() && !entryCwd.isEmpty() && !AgentSession::sameFolder(entryCwd, wantedCwd)) {
+                        continue;
+                    }
                     if (entry.value(u"title").isString()) {
                         entry.insert(u"title"_s, AgentSession::cleanChatTitle(entry.value(u"title").toString()));
-                        sessions.replace(i, entry);
                     }
+                    filtered.append(entry);
                 }
-                page.insert(u"sessions"_s, sessions);
+                page.insert(u"sessions"_s, filtered);
                 sendResult(guard, id, page);
             },
             [this, guard, id](int code, const QString &message) {
@@ -1721,7 +1727,12 @@ void PhoneHost::findChat(AgentSession *session, const QString &cwd, const QStrin
             const QJsonObject page = result.toObject();
             const QJsonArray sessions = page.value(u"sessions").toArray();
             for (const QJsonValue &entry : sessions) {
-                if (entry.toObject().value(u"sessionId").toString() == sessionId) {
+                const QJsonObject obj = entry.toObject();
+                const QString entryCwd = obj.value(u"cwd").toString();
+                if (!entryCwd.isEmpty() && !AgentSession::sameFolder(entryCwd, cwd)) {
+                    continue;
+                }
+                if (obj.value(u"sessionId").toString() == sessionId) {
                     done(1);
                     return;
                 }

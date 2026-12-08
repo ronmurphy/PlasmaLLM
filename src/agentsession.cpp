@@ -1506,6 +1506,18 @@ QString AgentSession::cleanChatTitle(const QString &title)
     return cleaned.simplified();
 }
 
+bool AgentSession::sameFolder(const QString &a, const QString &b)
+{
+    const QString cleanA = QDir::cleanPath(a);
+    const QString cleanB = QDir::cleanPath(b);
+    if (cleanA == cleanB) {
+        return true;
+    }
+    const QString canonA = QFileInfo(cleanA).canonicalFilePath();
+    const QString canonB = QFileInfo(cleanB).canonicalFilePath();
+    return !canonA.isEmpty() && canonA == canonB;
+}
+
 QString AgentSession::firstMessageInstructions(const QJsonArray &blocks) const
 {
     // Agents that take ACP's systemPrompt have them already. Only once, with
@@ -1863,6 +1875,7 @@ void AgentSession::finishSessionList(int generation, const QVariantList &collect
     if (generation != m_sessionListGeneration) {
         return;
     }
+    const QString cwd = effectiveCwd();
     struct Row {
         QVariantMap map;
         qint64 updatedMs;
@@ -1872,6 +1885,12 @@ void AgentSession::finishSessionList(int generation, const QVariantList &collect
         const QVariantMap raw = v.toMap();
         const QString id = raw.value(u"sessionId"_s).toString();
         if (id.isEmpty()) {
+            continue;
+        }
+        // Some agents (Antigravity's `agy acp`, tried 2026-12-08) ignore
+        // params.cwd and return sessions from every folder, each with its cwd.
+        const QString entryCwd = raw.value(u"cwd"_s).toString();
+        if (!entryCwd.isEmpty() && !sameFolder(entryCwd, cwd)) {
             continue;
         }
         QDateTime updated = QDateTime::fromString(raw.value(u"updatedAt"_s).toString(), Qt::ISODateWithMs);
@@ -1885,7 +1904,6 @@ void AgentSession::finishSessionList(int generation, const QVariantList &collect
         return a.updatedMs > b.updatedMs;
     });
 
-    const QString cwd = effectiveCwd();
     const qint64 now = nowMs();
     // Which chats other Claudes have open, where that can be read; else a
     // guess from the transcript's last change.

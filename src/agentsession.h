@@ -961,6 +961,9 @@ private:
 public:
     // A chat's title from the agent, without the app's first-message instructions.
     static QString cleanChatTitle(const QString &title);
+    // Whether two folder paths refer to the same directory (resolving symlinks
+    // when both exist).
+    static bool sameFolder(const QString &a, const QString &b);
     // The tools folder every agent shares (scripts worth using again, listed
     // in its INDEX.md), and making it with its index when it's missing.
     static QString sharedToolsPath();

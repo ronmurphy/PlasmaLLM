@@ -72,6 +72,9 @@ SYSTEM_PROMPT = "--no-system-prompt" not in sys.argv
 # --antigravity-tools: sends tool calls as Antigravity's `agy acp` does (top-level
 # `name`, no `_meta.claudeCode`, `mcp_<server>_<tool>`, `rawInput.CommandLine`).
 ANTIGRAVITY_TOOLS = "--antigravity-tools" in sys.argv
+# --list-all-cwds: session/list ignores params.cwd and returns chats from every
+# folder, each with its own `cwd` (as Antigravity's `agy acp` 1.5.25 does).
+LIST_ALL_CWDS = "--list-all-cwds" in sys.argv
 # --title-whole-message: titles a chat by its whole first message, every text block, cut at 80
 # characters (so Plasma LLM's instructions would be in it, unclosed), and says so in a
 # session_info_update.
@@ -1398,7 +1401,7 @@ def handle(msg):
         send({"jsonrpc": "2.0", "id": mid, "result": {"modes": MODES, "configOptions": session_options[sid]}})
         update(sid, {"sessionUpdate": "available_commands_update", "availableCommands": COMMANDS}, record=False)
     elif method == "session/list":
-        cwd = params.get("cwd")
+        cwd = None if LIST_ALL_CWDS else params.get("cwd")
         refresh_store()  # with the chats other tabs' mocks saved
         rows = [{"sessionId": sid, "cwd": s["cwd"], "title": s.get("title") or None, "updatedAt": s.get("updatedAt")}
                 for sid, s in list(store["sessions"].items())
