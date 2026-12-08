@@ -1,4 +1,5 @@
 #include "tokenlog.h"
+#include "agentsession.h"
 
 #include <QBuffer>
 #include <QDate>
@@ -153,10 +154,10 @@ void TokenLog::toolUpdate(const QJsonObject &update)
     }
     const QJsonObject meta = update.value(u"_meta").toObject();
     const QJsonObject claude = meta.value(u"claudeCode").toObject();
-    const QString claudeName = claude.value(u"toolName").toString();
+    const QString name = AgentSession::toolCallName(update);
     // Claude's compaction: the context starts over, so what tools added
     // before it is gone from it.
-    if (claudeName == u"compact"_s) {
+    if (name == u"compact"_s) {
         const QJsonObject facts = update.value(u"rawOutput").toObject();
         if (facts.value(u"preTokens").isDouble()) {
             const QString trigger = facts.value(u"trigger").toString();
@@ -174,10 +175,10 @@ void TokenLog::toolUpdate(const QJsonObject &update)
     const bool isNew = !m_calls.contains(id);
     Call &call = m_calls[id];
     call.subagent = call.subagent || !claude.value(u"parentToolUseId").toString().isEmpty();
-    if (!claudeName.isEmpty()) {
-        call.name = claudeName;
+    if (!name.isEmpty()) {
+        call.name = name;
     } else if (call.name.isEmpty()) {
-        // Other agents: the kind of tool (read, edit, execute…).
+        // Other agents without a tool name: the kind of tool (read, edit, execute…).
         call.name = update.value(u"kind").toString(u"other"_s);
     }
     if (update.contains(u"rawOutput"_s)) {

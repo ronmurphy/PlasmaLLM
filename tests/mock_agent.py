@@ -69,6 +69,9 @@ HTTP_MCP = "--no-http-mcp" not in sys.argv
 # --no-system-prompt: an agent that takes no systemPrompt (as Antigravity), so Plasma LLM's
 # instructions come with a chat's first message, in a <system-reminder> block.
 SYSTEM_PROMPT = "--no-system-prompt" not in sys.argv
+# --antigravity-tools: sends tool calls as Antigravity's `agy acp` does (top-level
+# `name`, no `_meta.claudeCode`, `mcp_<server>_<tool>`, `rawInput.CommandLine`).
+ANTIGRAVITY_TOOLS = "--antigravity-tools" in sys.argv
 # --title-whole-message: titles a chat by its whole first message, every text block, cut at 80
 # characters (so Plasma LLM's instructions would be in it, unclosed), and says so in a
 # session_info_update.
@@ -580,37 +583,61 @@ def run_prompt(msg):
         read, command, pictures = (int(n) for n in text.split()[1:4])
         TOKENS_COST[0] += float(text.split()[4])
         if read:
-            meta = {"claudeCode": {"toolName": "Read"}}
-            update(sid, {"sessionUpdate": "tool_call", "toolCallId": t(1), "title": "Read notes.md", "kind": "read",
-                         "status": "pending", "_meta": meta, "rawInput": {"file_path": os.path.join(cwd, "notes.md")}})
-            update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": t(1), "status": "completed", "_meta": meta,
-                         "rawOutput": "r" * read,
-                         "content": [{"type": "content", "content": {"type": "text", "text": "r" * read}}]})
-            # A subagent's search: in its own context, not the chat's.
-            meta = {"claudeCode": {"toolName": "Grep", "parentToolUseId": "toolu_parent"}}
-            update(sid, {"sessionUpdate": "tool_call", "toolCallId": t(9), "title": "grep", "kind": "search",
-                         "status": "pending", "_meta": meta, "rawInput": {"pattern": "x"}})
-            update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": t(9), "status": "completed", "_meta": meta,
-                         "rawOutput": "g" * 300})
+            if ANTIGRAVITY_TOOLS:
+                update(sid, {"sessionUpdate": "tool_call", "toolCallId": t(1), "name": "read_file", "title": "File notes.md",
+                             "kind": "read", "status": "in_progress", "rawInput": {"Path": os.path.join(cwd, "notes.md")}})
+                update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": t(1), "name": "read_file", "status": "completed",
+                             "rawOutput": "r" * read,
+                             "content": [{"type": "content", "content": {"type": "text", "text": "r" * read}}]})
+            else:
+                meta = {"claudeCode": {"toolName": "Read"}}
+                update(sid, {"sessionUpdate": "tool_call", "toolCallId": t(1), "title": "Read notes.md", "kind": "read",
+                             "status": "pending", "_meta": meta, "rawInput": {"file_path": os.path.join(cwd, "notes.md")}})
+                update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": t(1), "status": "completed", "_meta": meta,
+                             "rawOutput": "r" * read,
+                             "content": [{"type": "content", "content": {"type": "text", "text": "r" * read}}]})
+                # A subagent's search: in its own context, not the chat's.
+                meta = {"claudeCode": {"toolName": "Grep", "parentToolUseId": "toolu_parent"}}
+                update(sid, {"sessionUpdate": "tool_call", "toolCallId": t(9), "title": "grep", "kind": "search",
+                             "status": "pending", "_meta": meta, "rawInput": {"pattern": "x"}})
+                update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": t(9), "status": "completed", "_meta": meta,
+                             "rawOutput": "g" * 300})
         if command:
-            meta = {"claudeCode": {"toolName": "Bash"}}
-            half = command // 2
-            update(sid, {"sessionUpdate": "tool_call", "toolCallId": t(2), "title": "make", "kind": "execute",
-                         "status": "in_progress", "_meta": meta, "rawInput": {"command": "make"}})
-            update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": t(2),
-                         "_meta": {"terminal_output": {"terminal_id": t(2), "data": "c" * half}}})
-            update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": t(2),
-                         "_meta": {"terminal_output_delta": {"terminal_id": t(2), "data": "c" * (command - half)}}})
-            update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": t(2), "status": "completed", "_meta": meta})
+            if ANTIGRAVITY_TOOLS:
+                update(sid, {"sessionUpdate": "tool_call", "toolCallId": t(2), "name": "run_command", "title": "make",
+                             "kind": "execute", "status": "in_progress", "rawInput": {"CommandLine": "make"}})
+                update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": t(2), "name": "run_command", "status": "completed",
+                             "rawInput": {"CommandLine": "make"}, "rawOutput": {"output": "c" * command, "exit_code": 0}})
+            else:
+                meta = {"claudeCode": {"toolName": "Bash"}}
+                half = command // 2
+                update(sid, {"sessionUpdate": "tool_call", "toolCallId": t(2), "title": "make", "kind": "execute",
+                             "status": "in_progress", "_meta": meta, "rawInput": {"command": "make"}})
+                update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": t(2),
+                             "_meta": {"terminal_output": {"terminal_id": t(2), "data": "c" * half}}})
+                update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": t(2),
+                             "_meta": {"terminal_output_delta": {"terminal_id": t(2), "data": "c" * (command - half)}}})
+                update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": t(2), "status": "completed", "_meta": meta})
         for n in range(pictures):
-            meta = {"claudeCode": {"toolName": "mcp__plasmallm__screenshot"}}
-            update(sid, {"sessionUpdate": "tool_call", "toolCallId": t(3 + n), "title": "screenshot", "kind": "other",
-                         "status": "pending", "_meta": meta, "rawInput": {}})
-            update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": t(3 + n), "status": "completed", "_meta": meta,
-                         "rawOutput": [{"type": "image", "source": {"type": "base64", "media_type": "image/png",
-                                                                    "data": blank_png(1500, 1000)}}]})
+            if ANTIGRAVITY_TOOLS:
+                update(sid, {"sessionUpdate": "tool_call", "toolCallId": t(3 + n), "name": "mcp_plasmallm_screenshot",
+                             "title": "Run mcp_plasmallm_screenshot", "kind": "other", "status": "in_progress", "rawInput": {}})
+                update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": t(3 + n), "name": "mcp_plasmallm_screenshot",
+                             "status": "completed",
+                             "rawOutput": [{"type": "image", "source": {"type": "base64", "media_type": "image/png",
+                                                                        "data": blank_png(1500, 1000)}}]})
+            else:
+                meta = {"claudeCode": {"toolName": "mcp__plasmallm__screenshot"}}
+                update(sid, {"sessionUpdate": "tool_call", "toolCallId": t(3 + n), "title": "screenshot", "kind": "other",
+                             "status": "pending", "_meta": meta, "rawInput": {}})
+                update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": t(3 + n), "status": "completed", "_meta": meta,
+                             "rawOutput": [{"type": "image", "source": {"type": "base64", "media_type": "image/png",
+                                                                        "data": blank_png(1500, 1000)}}]})
         session["used"] = 50000
-        update(sid, claude_usage(50000, cost=TOKENS_COST[0], plan=False), record=False)
+        if ANTIGRAVITY_TOOLS:
+            update(sid, {"sessionUpdate": "usage_update", "used": 50000, "size": 1048576}, record=False)
+        else:
+            update(sid, claude_usage(50000, cost=TOKENS_COST[0], plan=False), record=False)
         chunk(sid, "agent_message_chunk", "Counted.")
         main = {"inputTokens": 10, "outputTokens": 500, "cachedReadTokens": 20000, "cachedWriteTokens": 3000}
         helper = {"inputTokens": 40, "outputTokens": 8, "cachedReadTokens": 0, "cachedWriteTokens": 0}
@@ -668,17 +695,43 @@ def run_prompt(msg):
     # "bash <command>": a command as Claude's adapter sends it: the tool_call
     # with no input, which updates then fill in (twice). Only the first text
     # block, so a note the app adds isn't run.
+    # "ag-activity": short Antigravity-shaped tool calls (top-level `name`, no
+    # `_meta.claudeCode`), so activity / activityDetail can be checked.
+    if text == "ag-activity" or text.startswith("ag-activity "):
+        calls = [
+            ("mcp_tablet_tap", "Run mcp_tablet_tap", "other"),
+            ("mcp_plasmallm_note_send", "Run mcp_plasmallm_note_send", "other"),
+            ("mcp_plasmallm_pixel_person", "Run mcp_plasmallm_pixel_person", "other"),
+            ("invoke_subagent", "Run invoke_subagent", "other"),
+        ]
+        for n, (name, title, kind) in enumerate(calls, start=1):
+            update(sid, {"sessionUpdate": "tool_call", "toolCallId": t(n), "name": name, "title": title, "kind": kind,
+                         "status": "in_progress", "rawInput": {}})
+            time.sleep(0.15)
+            update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": t(n), "name": name, "status": "completed"})
+        chunk(sid, "agent_message_chunk", "Activity checked.")
+        return finish(sid, session, "end_turn")
+
+    # "bash <command>": a command as Claude's adapter (or Antigravity) sends it.
     if text.startswith("bash "):
         command = next(b["text"] for b in prompt if b.get("type") == "text")[len("bash "):]
-        cid, meta = t(1), {"claudeCode": {"toolName": "Bash"}}
-        update(sid, {"_meta": {**meta, "terminal_info": {"terminal_id": cid}}, "toolCallId": cid, "sessionUpdate": "tool_call",
-                     "rawInput": {}, "status": "pending", "title": "Terminal", "kind": "execute", "name": "Bash",
-                     "content": [{"type": "terminal", "terminalId": cid}]})
-        update(sid, {"_meta": meta, "toolCallId": cid, "sessionUpdate": "tool_call_update", "rawInput": {"command": command},
-                     "title": command})
-        update(sid, {"_meta": meta, "toolCallId": cid, "sessionUpdate": "tool_call_update",
-                     "rawInput": {"command": command, "description": "A command"}})
-        update(sid, {"_meta": meta, "toolCallId": cid, "sessionUpdate": "tool_call_update", "status": "completed"})
+        cid = t(1)
+        if ANTIGRAVITY_TOOLS:
+            update(sid, {"sessionUpdate": "tool_call", "toolCallId": cid, "name": "run_command", "title": command,
+                         "kind": "execute", "status": "in_progress", "rawInput": {"CommandLine": command}})
+            update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": cid, "name": "run_command", "title": command,
+                         "kind": "execute", "status": "completed", "rawInput": {"CommandLine": command},
+                         "rawOutput": {"output": "ok\n", "exit_code": 0}})
+        else:
+            meta = {"claudeCode": {"toolName": "Bash"}}
+            update(sid, {"_meta": {**meta, "terminal_info": {"terminal_id": cid}}, "toolCallId": cid, "sessionUpdate": "tool_call",
+                         "rawInput": {}, "status": "pending", "title": "Terminal", "kind": "execute", "name": "Bash",
+                         "content": [{"type": "terminal", "terminalId": cid}]})
+            update(sid, {"_meta": meta, "toolCallId": cid, "sessionUpdate": "tool_call_update", "rawInput": {"command": command},
+                         "title": command})
+            update(sid, {"_meta": meta, "toolCallId": cid, "sessionUpdate": "tool_call_update",
+                         "rawInput": {"command": command, "description": "A command"}})
+            update(sid, {"_meta": meta, "toolCallId": cid, "sessionUpdate": "tool_call_update", "status": "completed"})
         chunk(sid, "agent_message_chunk", "Ran it.")
         return finish(sid, session, "end_turn")
 
@@ -693,16 +746,25 @@ def run_prompt(msg):
         return finish(sid, session, "end_turn")
 
     # "progress {json}": a call to a progress-bar mod's tool (like
-    # godot-progress), which the app shows as the plan.
+    # godot-progress), or Antigravity's update_steps when --antigravity-tools is on.
     progress_lines = [line[9:].strip() for line in text.splitlines() if line.startswith("progress ")]
     if progress_lines:
         for n, args in enumerate(progress_lines, 1):
             cid = t(100 + n)
-            update(sid, {"_meta": {"claudeCode": {"toolName": "mcp__godot-progress__progress"}}, "toolCallId": cid,
-                         "sessionUpdate": "tool_call", "rawInput": json.loads(args), "status": "pending",
-                         "title": "mcp__godot-progress__progress", "kind": "other", "content": []})
-            update(sid, {"toolCallId": cid, "sessionUpdate": "tool_call_update", "status": "completed",
-                         "content": [{"type": "content", "content": {"type": "text", "text": "Shown."}}]})
+            raw = json.loads(args)
+            if ANTIGRAVITY_TOOLS:
+                structured = isinstance(raw.get("steps"), list) and raw["steps"] and isinstance(raw["steps"][0], dict)
+                tool = "update_steps" if structured else "mcp_godot-progress_progress"
+                update(sid, {"toolCallId": cid, "sessionUpdate": "tool_call", "name": tool, "rawInput": raw,
+                             "status": "in_progress", "title": f"Run {tool}", "kind": "other"})
+                update(sid, {"toolCallId": cid, "sessionUpdate": "tool_call_update", "name": tool, "rawInput": raw,
+                             "status": "completed"})
+            else:
+                update(sid, {"_meta": {"claudeCode": {"toolName": "mcp__godot-progress__progress"}}, "toolCallId": cid,
+                             "sessionUpdate": "tool_call", "rawInput": raw, "status": "pending",
+                             "title": "mcp__godot-progress__progress", "kind": "other", "content": []})
+                update(sid, {"toolCallId": cid, "sessionUpdate": "tool_call_update", "status": "completed",
+                             "content": [{"type": "content", "content": {"type": "text", "text": "Shown."}}]})
         chunk(sid, "agent_message_chunk", "Done.")
         return finish(sid, session, "end_turn")
 
@@ -1114,12 +1176,18 @@ def call_client_tool(sid, tool_id, name, args, server_name=None, style="claude",
         chunk(sid, "agent_message_chunk", f"\n({server_name} tools: {', '.join(names)})\n")
     if show_instructions:
         chunk(sid, "agent_message_chunk", f"\n({server_name} instructions: {init['result'].get('instructions', '')})\n")
-    tool_name = f"mcp__{server['name']}__{name}"
+    if ANTIGRAVITY_TOOLS and style == "claude":
+        style = "antigravity"
+    tool_name = f"mcp__{server['name']}__{name}" if style == "claude" else f"mcp_{server['name']}_{name}"
     # MOCK_ASK_APP_TOOLS=1: asks for the app's own tools too, as Claude's adapter does in Manual mode.
     asks = (server["name"] == "tablet" and name in TABLET_ACTIONS) or (server["name"] == "plasmallm" and bool(os.environ.get("MOCK_ASK_APP_TOOLS")))
-    claude_meta = {"claudeCode": {"toolName": tool_name}}
-    update(sid, {"sessionUpdate": "tool_call", "toolCallId": tool_id, "title": tool_name, "_meta": claude_meta,
-                 "kind": "other", "status": "pending" if asks else "in_progress", "rawInput": args})
+    if style == "claude":
+        claude_meta = {"claudeCode": {"toolName": tool_name}}
+        update(sid, {"sessionUpdate": "tool_call", "toolCallId": tool_id, "title": tool_name, "_meta": claude_meta,
+                     "kind": "other", "status": "pending" if asks else "in_progress", "rawInput": args})
+    else:
+        update(sid, {"sessionUpdate": "tool_call", "toolCallId": tool_id, "name": tool_name, "title": f"Run {tool_name}",
+                     "kind": "other", "status": "pending" if asks else "in_progress", "rawInput": args})
     if asks:
         # Like Claude's adapter: the request names the tool and its MCP server. Antigravity's names
         # it "mcp_tablet_tap" (as it was seen on 2026-11-28), without _meta.

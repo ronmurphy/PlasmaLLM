@@ -698,6 +698,15 @@ public:
     Q_INVOKABLE QStringList toolProblems() const;
     // A tool's group ("read", "seen" or "asks"), empty for one in none.
     Q_INVOKABLE static QString toolGroup(const QString &tool);
+    // A tool call's name, whatever the agent: Claude's _meta.claudeCode.toolName,
+    // else top-level "name" (Antigravity and other ACP agents), else the title
+    // when fallbackToTitle is true.
+    Q_INVOKABLE static QString toolCallName(const QJsonObject &toolCall, bool fallbackToTitle = false);
+    // Splits an MCP tool name into {server, tool}: Claude's "mcp__<server>__<tool>"
+    // or Antigravity's "mcp_<server>_<tool>" (optional leading "Run ").
+    static std::pair<QString, QString> splitMcpToolName(const QString &name);
+    // A command tool's shell command from rawInput ("command", or Antigravity's "CommandLine").
+    static QString toolCommandInput(const QJsonObject &input);
     // The app's own tool a tool call is for ("code_map"), or empty.
     Q_INVOKABLE static QString appToolOf(const QJsonObject &toolCall);
     // The agent's own name and title (initialize's agentInfo), and the
@@ -1218,7 +1227,7 @@ private:
         QString id;
         QString kind;
         QString title;
-        QString name; // Claude's tool name (_meta.claudeCode.toolName), if given
+        QString name; // the agent's tool name (toolCallName), if given
         QStringList paths; // its locations and its arguments' file paths
     };
     QList<ActiveTool> m_activeTools;

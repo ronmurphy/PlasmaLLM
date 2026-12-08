@@ -98,27 +98,75 @@ QString AgentSession::toolGroup(const QString &tool)
     return toolGroups().value(tool);
 }
 
-QString AgentSession::appToolOf(const QJsonObject &toolCall)
+QString AgentSession::toolCallName(const QJsonObject &toolCall, bool fallbackToTitle)
 {
-    // The tool's own name as the agent gives it: Claude's adapter in _meta
-    // ("mcp__plasmallm__code_map"), Antigravity in "name" ("mcp_plasmallm_code_map"),
-    // else the title. Only the first one given counts, and only as a whole
-    // name, so a command whose title mentions a tool isn't taken for it.
-    const QJsonObject claude = toolCall.value(u"_meta").toObject().value(u"claudeCode").toObject();
-    const QString server = claude.value(u"mcpServer").toObject().value(u"name").toString();
-    if (!server.isEmpty() && server != u"plasmallm"_s) {
-        return {};
-    }
-    QString name = claude.value(u"toolName").toString();
+    // Claude's adapter puts the tool name in _meta.claudeCode.toolName;
+    // Antigravity (`agy acp`, tried 2026-12-08) and other ACP agents put it in
+    // top-level "name".
+    QString name = toolCall.value(u"_meta").toObject().value(u"claudeCode").toObject().value(u"toolName").toString();
     if (name.isEmpty()) {
         name = toolCall.value(u"name").toString();
     }
-    if (name.isEmpty()) {
+    if (name.isEmpty() && fallbackToTitle) {
         name = toolCall.value(u"title").toString().trimmed();
     }
-    static const QRegularExpression ours(u"^(?:Run )?mcp__?plasmallm__?([A-Za-z0-9_]+)$"_s);
-    const QRegularExpressionMatch match = ours.match(name);
-    return match.hasMatch() ? match.captured(1) : QString();
+    return name;
+}
+
+std::pair<QString, QString> AgentSession::splitMcpToolName(const QString &name)
+{
+    QString text = name.trimmed();
+    // Antigravity titles MCP tool calls "Run mcp_<server>_<tool>" (tried 2026-12-08).
+    if (text.startsWith(u"Run "_s)) {
+        text = text.mid(4);
+    }
+    // Only a whole tool name, so a shell command mentioning one isn't matched.
+    for (const QChar c : text) {
+        if (c.isSpace()) {
+            return {};
+        }
+    }
+    if (text.startsWith(u"mcp__"_s)) {
+        const QString rest = text.mid(5);
+        const qsizetype sep = rest.indexOf(u"__"_s);
+        if (sep > 0 && sep + 2 < rest.size()) {
+            return {rest.left(sep), rest.mid(sep + 2)};
+        }
+        return {};
+    }
+    if (text.startsWith(u"mcp_"_s)) {
+        const QString rest = text.mid(4);
+        const qsizetype sep = rest.indexOf(u'_');
+        if (sep > 0 && sep + 1 < rest.size()) {
+            return {rest.left(sep), rest.mid(sep + 1)};
+        }
+    }
+    return {};
+}
+
+QString AgentSession::toolCommandInput(const QJsonObject &input)
+{
+    // Claude and Codex pass "command"; Antigravity's run_command passes
+    // "CommandLine" (tried 2026-12-08).
+    QString command = input.value(u"command").toString();
+    if (command.isEmpty()) {
+        command = input.value(u"CommandLine").toString();
+    }
+    return command;
+}
+
+QString AgentSession::appToolOf(const QJsonObject &toolCall)
+{
+    // Only the first name given counts, and only as a whole name, so a command
+    // whose title mentions a tool isn't taken for it.
+    const QJsonObject claude = toolCall.value(u"_meta").toObject().value(u"claudeCode").toObject();
+    const QString serverMeta = claude.value(u"mcpServer").toObject().value(u"name").toString();
+    if (!serverMeta.isEmpty() && serverMeta != u"plasmallm"_s) {
+        return {};
+    }
+    const auto [server, tool] = splitMcpToolName(toolCallName(toolCall, true));
+    static const QRegularExpression validTool(u"^[A-Za-z0-9_]+$"_s);
+    return server == u"plasmallm"_s && validTool.match(tool).hasMatch() ? tool : QString();
 }
 
 QString AgentSession::toolInstructions(const QJsonArray &tools)

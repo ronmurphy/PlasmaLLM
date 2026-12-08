@@ -68,12 +68,12 @@ QString resetText(qint64 ms)
     return u"%1, in %2"_s.arg(when, in);
 }
 
-// A tool's name as the agent reads it: mcp__plasmallm__screenshot is
-// "screenshot (plasmallm)".
+// A tool's name as the agent reads it: mcp__plasmallm__screenshot or
+// mcp_plasmallm_screenshot is "screenshot (plasmallm)".
 QString toolLabel(const QString &name)
 {
-    const QStringList parts = name.split(u"__"_s);
-    return parts.size() >= 3 && parts.first() == u"mcp"_s ? u"%1 (%2)"_s.arg(parts.mid(2).join(u"__"_s), parts.at(1)) : name;
+    const auto [server, tool] = AgentSession::splitMcpToolName(name);
+    return !server.isEmpty() ? u"%1 (%2)"_s.arg(tool, server) : name;
 }
 
 // What this chat used, measured (TASKLIST item 65): the agent's own counts

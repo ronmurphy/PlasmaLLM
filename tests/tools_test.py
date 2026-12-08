@@ -17,6 +17,7 @@ adapter does in Manual mode: the app answers itself for the "read" and
 "seen" tools, and asks the user about the rest.
 """
 
+import datetime
 import json
 import os
 import re
@@ -39,6 +40,8 @@ Item {
     property var win: null
     property var steps: []
     property int stepIndex: 0
+    property int turnsDone: 0
+    property var seenActivities: []
 
     function check(ok, what) { console.log("CHECK " + (ok ? "ok" : "FAIL") + " " + what); }
     function s(i) { return win.tabList[i].session; }
@@ -129,11 +132,73 @@ Item {
             } },
         ];
     }
+    // Antigravity-shaped tool calls (top-level `name`, no `_meta.claudeCode`,
+    // `mcp_<server>_<tool>`, `rawInput.CommandLine`, `update_steps`).
+    function antigravity() {
+        function hasActivity(act, detail) {
+            return root.seenActivities.some(a => a[0] === act && (detail === undefined || a[1] === detail));
+        }
+        return [
+            { until: () => ready(0), then: () => {
+                check(s(0).toolCallName({_meta: {claudeCode: {toolName: "Read"}}}) === "Read"
+                      && s(0).toolCallName({name: "read_file"}) === "read_file"
+                      && s(0).toolCallName({title: "Run mcp_plasmallm_read_log"}) === ""
+                      && s(0).toolCallName({title: "Run mcp_plasmallm_read_log"}, true) === "Run mcp_plasmallm_read_log"
+                      && s(0).appToolOf({title: "Run mcp_plasmallm_read_log"}) === "read_log",
+                      "toolCallName and appToolOf read Claude, Antigravity and title shapes");
+                s(0).turnFinished.connect(() => root.turnsDone++);
+                s(0).activityChanged.connect(() => root.seenActivities.push([s(0).activity, s(0).activityDetail]));
+                s(0).diagnosticLog = true;
+                console.log("DIAGPATH " + s(0).diagnosticLogPath);
+                s(0).sendPrompt("ag-activity", []);
+            } },
+            { until: () => root.turnsDone === 1, then: () => {
+                check(hasActivity("tablet", "tap · tablet"), "Antigravity tablet tool shows tablet activity");
+                check(hasActivity("note", ""), "Antigravity note_send shows note activity without leaking details");
+                check(hasActivity("art", "pixel person · plasmallm"), "Antigravity pixel_person shows art activity");
+                check(hasActivity("subagent"), "Antigravity invoke_subagent shows subagent activity");
+                s(0).sendPrompt('progress {"title": "Build", "steps": ["One", "Two"], "done": 1}', []);
+            } },
+            { until: () => root.turnsDone === 2, then: () => {
+                const entries = s(0).planEntries;
+                check(s(0).planTitle === "Build" && entries.length === 2
+                      && entries[0].status === "completed" && entries[1].status === "in_progress",
+                      "Antigravity progress MCP tool fills the plan");
+                s(0).sendPrompt('progress {"steps": [{"title": "Build", "status": "done"}, {"title": "Test", "status": "in_progress"}, {"title": "Skip", "status": "skipped"}, {"title": "Ship", "status": "pending"}]}', []);
+            } },
+            { until: () => root.turnsDone === 3, then: () => {
+                const entries = s(0).planEntries;
+                check(entries.length === 4 && entries[0].content === "Build" && entries[0].status === "completed"
+                      && entries[1].content === "Test" && entries[1].status === "in_progress"
+                      && entries[2].content === "Skip" && entries[2].status === "completed"
+                      && entries[3].content === "Ship" && entries[3].status === "pending",
+                      "Antigravity update_steps fills the plan");
+                s(0).sendPrompt("tokens 4000 2000 1 0.10", []);
+            } },
+            { until: () => root.turnsDone === 4, then: () => {
+                s(0).sendPrompt("bash git status && grep -n foo bar", []);
+            } },
+            { until: () => root.turnsDone === 5, then: () => {
+                s(0).sendPrompt('tool context_check {}\ntool read_log {"source": "protocol", "lines": 50}', []);
+            } },
+            { until: () => root.turnsDone === 6, then: () => {
+                const transcript = s(0).chat.transcript();
+                check(transcript.indexOf("screenshot (plasmallm)") >= 0 && transcript.indexOf("read_file") >= 0
+                      && transcript.indexOf("run_command") >= 0,
+                      "context_check shows Antigravity tool names and readable MCP labels");
+                // read_log's answer is shown in the tool output; it must filter out its own mcp_plasmallm_read_log traffic.
+                const m = transcript.match(/matching log lines[^\n]*[\s\S]*$/);
+                check(m !== null && m[0].indexOf("mcp_plasmallm_read_log") < 0,
+                      "read_log filters out Antigravity's own mcp_plasmallm_read_log lines");
+                Qt.quit();
+            } },
+        ];
+    }
 }
 """
 
 
-def run(setup, extra_env, steps="setups()", least=8):
+def run(setup, extra_env, steps="setups()", least=8, agent_args=""):
     work = tempfile.mkdtemp(prefix="plasmallm-tools-")
     folder = os.path.join(work, "alpha")
     os.makedirs(folder)
@@ -154,10 +219,12 @@ def run(setup, extra_env, steps="setups()", least=8):
     with open(harness, "w") as f:
         f.write(HARNESS.replace("@ROOT@", ROOT).replace("@SETUP@", setup).replace("@STEPS@", steps))
     log = os.path.join(work, "window.log")
+    cmd = f"{sys.executable} {os.path.join(ROOT, 'tests', 'mock_agent.py')}"
+    if agent_args:
+        cmd += " " + agent_args
     with open(log, "w") as out:
         code = subprocess.run(["timeout", "90", pt.PREVIEW, "--config", config, "--verbose",
-                               "--command", f"{sys.executable} {os.path.join(ROOT, 'tests', 'mock_agent.py')}",
-                               "--qml", harness],
+                               "--command", cmd, "--qml", harness],
                               env=env, stdout=out, stderr=subprocess.STDOUT, cwd=ROOT).returncode
     with open(log, errors="replace") as f:
         text = f.read()
@@ -168,6 +235,26 @@ def run(setup, extra_env, steps="setups()", least=8):
     errors = [line for line in text.splitlines() if re.search(r"TypeError|ReferenceError|LOAD |TIMEOUT|qml:.*[Ee]rror|\.qml:\d+", line)]
     check(not errors, f"{setup}: no QML errors or timeouts", errors[:5])
     check(code == 0, f"{setup}: the window ended normally", code)
+    return work, text
+
+
+def check_antigravity_logs(work, text):
+    day = os.path.join(work, "data", "plasmallm", "tokens", datetime.date.today().isoformat() + ".jsonl")
+    check(os.path.exists(day), "Antigravity token log written", day)
+    lines = [json.loads(line) for line in open(day)]
+    token_turn = next((line for line in lines if "read_file" in line.get("tools", {})), None)
+    check(token_turn is not None
+          and "run_command" in token_turn["tools"]
+          and "mcp_plasmallm_screenshot" in token_turn["tools"],
+          "token log records Antigravity tool names instead of bare kinds", lines)
+    m = re.search(r"DIAGPATH (\S+)", text)
+    check(m is not None, "diagnostic log path reported")
+    summary_path = re.sub(r"\.jsonl$", ".md", m.group(1))
+    summary = open(summary_path).read() if os.path.exists(summary_path) else ""
+    check("read_file" in summary and "run_command" in summary and "mcp_plasmallm_screenshot" in summary,
+          "diagnostic log summary names Antigravity tools", summary)
+    check("git 1" in summary and "grep 1" in summary and "make 1" in summary,
+          "diagnostic log summary counts programs from rawInput.CommandLine", summary)
 
 
 # src/lsp's stand-in language server as rust-analyzer, and the others not
@@ -183,6 +270,9 @@ def main():
         run("the usual tools", {})
         run("with the test window's ui_* tools and a language server", {"PLASMALLM_UI_TOOLS": "1", **LSP})
         run("Claude asking before each tool", {"MOCK_ASK_APP_TOOLS": "1", **LSP}, "asking()", 7)
+        work, text = run("Antigravity tool names", {"MOCK_ASK_APP_TOOLS": "1"}, "antigravity()", 9,
+                         agent_args="--no-http-mcp --no-system-prompt --antigravity-tools")
+        check_antigravity_logs(work, text)
     except (AssertionError, subprocess.TimeoutExpired) as e:
         print(f"FAILED after {pt.passed} checks: {e}")
         sys.exit(1)

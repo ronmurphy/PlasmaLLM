@@ -17,25 +17,25 @@ namespace
 {
 constexpr int MaxDetail = 80;
 
-// Claude names MCP tools "mcp__<server>__<tool>"; "tool · server" reads better.
+// MCP tools ("mcp__<server>__<tool>" or Antigravity's "Run mcp_<server>_<tool>"):
+// "tool · server" reads better.
 QString readableTitle(const QString &title)
 {
     QString text = title.simplified();
-    if (text.startsWith(u"mcp__"_s)) {
-        const QString rest = text.mid(5);
-        const qsizetype separator = rest.indexOf(u"__"_s);
-        if (separator > 0) {
-            text = QString(rest.mid(separator + 2)).replace(u'_', u' ') + u" · "_s + rest.left(separator);
-        }
+    if (const auto [server, tool] = AgentSession::splitMcpToolName(text); !server.isEmpty()) {
+        text = QString(tool).replace(u'_', u' ') + u" · "_s + server;
     }
     return text.size() > MaxDetail ? text.left(MaxDetail - 1) + u'…' : text;
 }
 
-// Whether a tool, by Claude's name for it or its title, is `name` (an MCP
-// tool's "mcp__<server>__<name>" included).
+// Whether a tool, by the agent's name for it or its title, is `name` (an MCP
+// tool's "mcp__<server>__<name>" or "mcp_<server>_<name>" included).
 bool isToolName(const QString &toolName, const QString &title, const QString &name)
 {
-    return toolName == name || toolName.endsWith(u"__"_s + name) || title.endsWith(u"__"_s + name);
+    if (toolName == name || toolName.endsWith(u"__"_s + name) || title.endsWith(u"__"_s + name)) {
+        return true;
+    }
+    return AgentSession::splitMcpToolName(toolName).second == name || AgentSession::splitMcpToolName(title).second == name;
 }
 
 // ACP's tool kinds that say what a tool does.
@@ -78,13 +78,11 @@ bool isArt(const QString &toolName, const QString &title, const QString &kind, c
     if (toolKinds().contains(kind)) {
         return false;
     }
-    // The MCP tool's own part of "mcp__<server>__<tool>", else the whole name.
+    // The MCP tool's own part of "mcp__<server>__<tool>" or "mcp_<server>_<tool>",
+    // else the whole name.
     QString tool = toolName.isEmpty() ? title.trimmed() : toolName;
-    if (tool.startsWith(u"mcp__"_s)) {
-        const qsizetype separator = tool.indexOf(u"__"_s, 5);
-        if (separator > 0) {
-            tool = tool.mid(separator + 2);
-        }
+    if (const auto [server, mcpTool] = AgentSession::splitMcpToolName(tool); !mcpTool.isEmpty()) {
+        tool = mcpTool;
     }
     if (tool.compare(u"pixel_person"_s, Qt::CaseInsensitive) == 0) {
         return true;
@@ -127,7 +125,7 @@ void AgentSession::trackTool(const QJsonObject &update, bool isNew)
         if (update.value(u"title").isString()) {
             it->title = update.value(u"title").toString();
         }
-        const QString name = update.value(u"_meta").toObject().value(u"claudeCode").toObject().value(u"toolName").toString();
+        const QString name = toolCallName(update);
         if (!name.isEmpty()) {
             it->name = name;
         }
@@ -137,7 +135,7 @@ void AgentSession::trackTool(const QJsonObject &update, bool isNew)
                 paths.append(location.toObject().value(u"path").toString());
             }
             const QJsonObject input = update.value(u"rawInput").toObject();
-            for (const QString &key : {u"file_path"_s, u"path"_s, u"filePath"_s}) {
+            for (const QString &key : {u"file_path"_s, u"path"_s, u"filePath"_s, u"Path"_s}) {
                 if (input.value(key).isString()) {
                     paths.append(input.value(key).toString());
                 }
@@ -177,13 +175,13 @@ QString AgentSession::activity() const
     }
     if (!m_activeTools.isEmpty()) {
         const ActiveTool &tool = m_activeTools.last();
-        if (tool.name == u"Task"_s || tool.name == u"Agent"_s) {
+        if (tool.name == u"Task"_s || tool.name == u"Agent"_s || tool.name == u"invoke_subagent"_s) {
             return u"subagent"_s;
         }
         if (isToolName(tool.name, tool.title, u"note_send"_s)) {
             return u"note"_s; // only that a note went out, never what it says
         }
-        if (tool.name.startsWith(u"mcp__tablet__"_s) || tool.title.startsWith(u"mcp__tablet__"_s)) {
+        if (splitMcpToolName(tool.name).first == u"tablet"_s || splitMcpToolName(tool.title).first == u"tablet"_s) {
             return u"tablet"_s;
         }
         if (isArt(tool.name, tool.title, tool.kind, tool.paths)) {

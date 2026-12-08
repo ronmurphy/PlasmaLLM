@@ -193,10 +193,7 @@ struct ChatAllowRule {
 // as written. A request that names neither isn't offered it.
 ChatAllowRule chatAllowRule(const QJsonObject &toolCall, const QString &kind)
 {
-    QString name = toolCall.value(u"name").toString(); // Antigravity's
-    if (name.isEmpty()) {
-        name = toolCall.value(u"_meta").toObject().value(u"claudeCode").toObject().value(u"toolName").toString();
-    }
+    const QString name = AgentSession::toolCallName(toolCall);
     const QString title = toolCall.value(u"title").toString().trimmed();
     if (kind == u"execute"_s) {
         return title.isEmpty() ? ChatAllowRule{} : ChatAllowRule{u"command|"_s + name + u'|' + title, u"Always allow this command in this chat"_s};
@@ -205,9 +202,8 @@ ChatAllowRule chatAllowRule(const QJsonObject &toolCall, const QString &kind)
         return {};
     }
     // The app's own servers' tools by their short names (note_send, tap).
-    static const QRegularExpression ownServer(u"^mcp__?(?:plasmallm|tablet)__?"_s);
-    QString shown = name;
-    shown.remove(ownServer);
+    const auto [server, tool] = AgentSession::splitMcpToolName(name);
+    const QString shown = (server == u"plasmallm"_s || server == u"tablet"_s) ? tool : name;
     return {u"tool|"_s + name, u"Always allow %1 in this chat"_s.arg(shown)};
 }
 
@@ -2803,7 +2799,7 @@ QJsonObject AgentSession::withLinkedImages(const QJsonObject &params)
             wanted.append(block.value(u"uri").toString());
         }
     }
-    const QString toolName = update.value(u"_meta").toObject().value(u"claudeCode").toObject().value(u"toolName").toString();
+    const QString toolName = toolCallName(update);
     if (update.value(u"title").toString() == u"SendUserFile"_s || toolName == u"SendUserFile"_s) {
         m_sendFileTools.insert(id);
     }
@@ -3568,8 +3564,9 @@ void AgentSession::applyToolCall(const QJsonObject &update, bool isNew)
         patch.insert(u"title"_s, u"Tool call"_s);
     }
     // Claude's compaction: what it did, in a few words (instead of its rawOutput's JSON).
+    const QString toolName = toolCallName(update);
     bool compactSaid = false;
-    if (update.value(u"_meta").toObject().value(u"claudeCode").toObject().value(u"toolName").toString() == u"compact"_s) {
+    if (toolName == u"compact"_s) {
         const QJsonObject facts = update.value(u"rawOutput").toObject();
         const bool byItself = facts.value(u"trigger").toString() == u"automatic"_s;
         if (facts.value(u"preTokens").isDouble() && facts.value(u"postTokens").isDouble()) {
@@ -3652,11 +3649,13 @@ void AgentSession::applyToolCall(const QJsonObject &update, bool isNew)
     }
     if (update.contains(u"rawInput")) {
         patch.insert(u"rawInput"_s, prettyJson(update.value(u"rawInput")));
-        // A progress tool (from a "progress bar" mod the agent has, such as
-        // godot-progress): its steps become the plan, so the plan strip and
-        // tab show them. Its own display isn't in this app.
-        const QString toolName = update.value(u"_meta").toObject().value(u"claudeCode").toObject().value(u"toolName").toString();
-        if ((toolName == u"progress"_s || toolName.endsWith(u"__progress"_s)) && update.value(u"rawInput").isObject()) {
+        // A progress tool (a "progress bar" mod such as godot-progress, or
+        // Antigravity's update_steps): its steps become the plan, so the plan
+        // strip and tab show them.
+        const auto [mcpServer, mcpTool] = splitMcpToolName(toolName);
+        const bool isProgress = toolName == u"progress"_s || toolName.endsWith(u"__progress"_s) || mcpTool == u"progress"_s
+            || toolName == u"update_steps"_s;
+        if (isProgress && update.value(u"rawInput").isObject()) {
             applyProgressCall(update.value(u"rawInput").toObject());
         }
     }
@@ -3672,7 +3671,7 @@ void AgentSession::applyToolCall(const QJsonObject &update, bool isNew)
     }
     // Where the agent works, which the code tools follow: a command's leading
     // cd as soon as it's known, a file once its edit is done.
-    if (const QString command = update.value(u"rawInput").toObject().value(u"command").toString(); !command.isEmpty()) {
+    if (const QString command = toolCommandInput(update.value(u"rawInput").toObject()); !command.isEmpty()) {
         workPlaces().commandRan(command);
     }
     QStringList edited;
@@ -3969,6 +3968,37 @@ void AgentSession::applyProgressCall(const QJsonObject &input)
         return;
     }
     if (input.value(u"steps").isArray()) {
+        const QJsonArray arr = input.value(u"steps").toArray();
+        if (!arr.isEmpty() && arr.first().isObject()) {
+            // Structured step list, as Antigravity's update_steps sends
+            // ({title, status}, tried 2026-12-08).
+            m_planTitle = input.value(u"title").toString();
+            m_progressSteps.clear();
+            m_progressDone = 0;
+            m_planEntries.clear();
+            m_planMarkdown.clear();
+            for (const QJsonValue &v : arr) {
+                const QJsonObject step = v.toObject();
+                QString content = step.value(u"title").toString();
+                if (content.isEmpty()) {
+                    content = step.value(u"content").toString();
+                }
+                if (content.isEmpty()) {
+                    continue;
+                }
+                QString status = step.value(u"status").toString();
+                if (status == u"done"_s || status == u"skipped"_s) {
+                    status = u"completed"_s;
+                } else if (status != u"completed"_s && status != u"in_progress"_s && status != u"failed"_s) {
+                    status = u"pending"_s;
+                }
+                m_planEntries.append(QVariantMap{{u"content"_s, content}, {u"priority"_s, QString()}, {u"status"_s, status}});
+            }
+            if (!m_planEntries.isEmpty()) {
+                Q_EMIT planChanged();
+            }
+            return;
+        }
         // With a title it is a new plan; without, the plan under way revised.
         if (input.value(u"title").isString()) {
             m_planTitle = input.value(u"title").toString();
@@ -3978,7 +4008,7 @@ void AgentSession::applyProgressCall(const QJsonObject &input)
             m_progressDone = 0;
         }
         m_progressSteps.clear();
-        for (const QJsonValue &v : input.value(u"steps").toArray()) {
+        for (const QJsonValue &v : arr) {
             m_progressSteps.append(v.toString());
         }
     } else if (input.value(u"title").isString()) {
@@ -5597,7 +5627,7 @@ QString AgentSession::readLogForAgent(const QJsonObject &arguments) const
     for (const QString &line : m_log) {
         // This tool's own calls: they quote the search, and their results
         // repeat earlier answers, so they'd fill the answer with itself.
-        if (line.contains(u"mcp__plasmallm__read_log"_s)) {
+        if (line.contains(u"mcp__plasmallm__read_log"_s) || line.contains(u"mcp_plasmallm_read_log"_s)) {
             continue;
         }
         if (source != u"all"_s && sourceOf(line) != source) {
