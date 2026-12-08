@@ -179,6 +179,10 @@ const QString FirstMessageInstructionsMark =
     u"<system-reminder>\nPlasma LLM's instructions for this chat. This agent takes no system prompt from Plasma LLM, so they "
     "come with the chat's first message; the user doesn't see them."_s;
 
+const QString CompactedInstructionsMark =
+    u"<system-reminder>\nPlasma LLM's instructions for this chat, repeated after the compaction (this agent takes no system "
+    "prompt from Plasma LLM; the user doesn't see them)."_s;
+
 // The app's own "Always allow" for an agent whose requests have none
 // (Antigravity offers only Allow and Deny): answered as Allow, and the
 // chat's later requests for the same thing are allowed without asking.
@@ -1242,6 +1246,11 @@ void AgentSession::resetSessionState()
     // Compaction is per chat: nothing due or asked for in the next one.
     m_compactDue = false;
     m_compacting = false;
+    m_compactCommand = false;
+    m_compactCardSeen = false;
+    m_compactBeforeTokens = 0;
+    m_compactStartedAt = 0;
+    m_instructionsBackDue = false;
     m_compactArmed = true;
     m_compactRequested.reset();
     m_compactThen.clear();
@@ -1535,6 +1544,20 @@ QString AgentSession::firstMessageInstructions(const QJsonArray &blocks) const
     QString text = systemPromptText();
     text.replace(u"</system-reminder>"_s, u"</system_reminder>"_s);
     return FirstMessageInstructionsMark + u"\n\n"_s + text + u"\n</system-reminder>"_s;
+}
+
+QString AgentSession::instructionsAfterCompaction(const QJsonArray &blocks) const
+{
+    if (m_supportsSystemPrompt || !m_instructionsBackDue || blocks.isEmpty()) {
+        return {};
+    }
+    const QJsonObject first = blocks.first().toObject();
+    if (first.value(u"type").toString() == u"text"_s && first.value(u"text").toString().trimmed().startsWith(u'/')) {
+        return {};
+    }
+    QString text = systemPromptText();
+    text.replace(u"</system-reminder>"_s, u"</system_reminder>"_s);
+    return CompactedInstructionsMark + u"\n\n"_s + text + u"\n</system-reminder>"_s;
 }
 
 void AgentSession::applySessionSetup(const QJsonObject &result)
@@ -2634,6 +2657,10 @@ void AgentSession::dispatchPrompt(const QJsonArray &blocks, bool byApp, bool qui
         if (const QString instructions = firstMessageInstructions(blocks); !instructions.isEmpty()) {
             sent.append(QJsonObject{{u"type"_s, u"text"_s}, {u"text"_s, instructions}});
             appendLog(u"The agent takes no system prompt: Plasma LLM's instructions went with the chat's first message."_s);
+        } else if (const QString instructions = instructionsAfterCompaction(blocks); !instructions.isEmpty()) {
+            m_instructionsBackDue = false;
+            sent.append(QJsonObject{{u"type"_s, u"text"_s}, {u"text"_s, instructions}});
+            appendLog(u"The agent takes no system prompt: sent Plasma LLM's instructions again after the compaction."_s);
         }
     }
     m_promptBlocks = sent;
@@ -2672,6 +2699,10 @@ void AgentSession::dispatchPrompt(const QJsonArray &blocks, bool byApp, bool qui
         && std::any_of(m_availableCommands.cbegin(), m_availableCommands.cend(), [&commandName](const QVariant &command) {
                return command.toMap().value(u"name"_s).toString() == commandName;
            });
+    m_compactCommand = m_compacting || (isCommand && commandName == u"compact"_s);
+    m_compactCardSeen = false;
+    m_compactBeforeTokens = m_compactCommand ? m_contextUsed : 0;
+    m_compactStartedAt = m_compactCommand ? nowMs() : 0;
     m_tokenLog.turnStarted(m_compacting ? u"compaction"_s : m_turnByNote ? u"note"_s : byApp ? u"app"_s : u"person"_s,
                            isCommand ? u"/"_s + commandName : QString());
     m_peer->sendRequest(
@@ -2697,6 +2728,26 @@ void AgentSession::dispatchPrompt(const QJsonArray &blocks, bool byApp, bool qui
                 m_chat->appendNotice(u"info"_s, u"Stopped."_s);
             }
             finishRemoteControlCommand(true);
+            // Non-Claude agents (Antigravity, Codex) don't emit Claude's
+            // compact tool call: record the compaction from the context drop,
+            // arm any pending model switch, and schedule journal + instructions.
+            if (std::exchange(m_compactCommand, false) && !m_compactCardSeen && stopReason == u"end_turn"_s) {
+                const qint64 durationMs = m_compactStartedAt > 0 ? qMax<qint64>(0, nowMs() - m_compactStartedAt) : 0;
+                const qint64 before = m_compactBeforeTokens;
+                const qint64 after = m_contextUsed;
+                if (before > 0 && after > 0 && after < before) {
+                    const qint64 seconds = qRound64(durationMs / 1000.0);
+                    const QString took = seconds <= 0 ? QString()
+                        : seconds < 60                ? u", in %1 s"_s.arg(seconds)
+                                                      : u", in %1 min %2 s"_s.arg(seconds / 60).arg(seconds % 60);
+                    m_chat->appendNotice(u"info"_s, u"Compacted the chat: %1 → %2 tokens%3"_s.arg(tokensText(before), tokensText(after), took));
+                    m_tokenLog.recordCompaction(m_compacting ? u"app"_s : u"command"_s, before, after, durationMs);
+                } else if (before > 0) {
+                    m_tokenLog.recordCompaction(m_compacting ? u"app"_s : u"command"_s, before, after, durationMs);
+                }
+                m_journalBackDue = true;
+                compactionSeen();
+            }
             m_tokenLog.turnEnded(effectiveCwd(), sessionId, m_agentId, stopReason, m_contextUsed, result.toObject());
             setStatus(Ready);
             flushNamedImages(); // a reply's pictures before its turn ends, for devices
@@ -2708,6 +2759,7 @@ void AgentSession::dispatchPrompt(const QJsonArray &blocks, bool byApp, bool qui
                 return;
             }
             cancelPendingPermissions(u"Turn ended"_s);
+            m_compactCommand = false;
             finishRemoteControlCommand(false);
             if (code == ProcessExitedCode) {
                 return; // handleProcessExit reports this
@@ -3601,6 +3653,7 @@ void AgentSession::applyToolCall(const QJsonObject &update, bool isNew)
                 m_agentCompactSeenAt = facts.value(u"preTokens").toInteger(); // its own point, for the bar
             }
             if (!m_replaying) {
+                m_compactCardSeen = true;
                 compactionSeen(); // a switch the user approved, when this turn ends
             }
             // Its last journal entry goes back into the running turn when it

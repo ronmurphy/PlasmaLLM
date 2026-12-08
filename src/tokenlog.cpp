@@ -212,6 +212,21 @@ void TokenLog::toolUpdate(const QJsonObject &update)
     call.addedImageTokens = imageTokens;
 }
 
+void TokenLog::recordCompaction(const QString &by, qint64 before, qint64 after, qint64 ms)
+{
+    if (!m_compaction.isEmpty()) {
+        return; // already recorded from a compact tool call
+    }
+    m_compaction = QJsonObject{
+        {u"by"_s, by},
+        {u"before"_s, before},
+        {u"after"_s, after},
+        {u"ms"_s, ms},
+    };
+    m_compactedInTurn = true;
+    m_toolsAfter.clear();
+}
+
 void TokenLog::costReported(double amount)
 {
     m_cost = amount;

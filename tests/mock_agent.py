@@ -254,7 +254,7 @@ if os.environ.get("MOCK_REMOTE_CONTROL"):
 if os.environ.get("MOCK_COMPACT") == "claude":
     COMMANDS.append({"name": "compact", "description": "Clear conversation history but keep a summary in context.",
                      "input": {"hint": "<optional custom summarization instructions>"}})
-elif os.environ.get("MOCK_COMPACT") == "plain":
+elif os.environ.get("MOCK_COMPACT") in ("plain", "plain-usage"):
     COMMANDS.append({"name": "compact", "description": "summarize conversation to prevent hitting the context limit"})
 
 
@@ -408,7 +408,12 @@ def run_prompt(msg):
             with open(os.environ["MOCK_COMPACT_FILE"], "a") as f:
                 f.write(json.dumps(text) + "\n")
         recording = session["updates"]  # the compaction's card, as the adapter replays it
-        compaction(sid, "compact-" + uuid.uuid4().hex[:8], "manual", session.get("used", 0), 15000)
+        if os.environ.get("MOCK_COMPACT") == "plain-usage":
+            # An agent without Claude's compact tool call (Antigravity, Codex):
+            # drops usage_update.used only.
+            update(sid, {"sessionUpdate": "usage_update", "used": 15000, "size": 1048576})
+        else:
+            compaction(sid, "compact-" + uuid.uuid4().hex[:8], "manual", session.get("used", 0), 15000)
         session["used"] = 15000
         # Its summary isn't sent now; a replay has it as the user's message.
         session["updates"].append({"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": COMPACT_SUMMARY}})

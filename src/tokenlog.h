@@ -42,6 +42,8 @@ public:
     void turnStarted(const QString &by, const QString &command = {});
     // A tool_call or tool_call_update, as the agent sent it.
     void toolUpdate(const QJsonObject &update);
+    // Records a compaction for agents that don't emit Claude's compact tool call.
+    void recordCompaction(const QString &by, qint64 before, qint64 after, qint64 ms);
     // A chat was started (`fresh`) or reopened. The agent's running cost is
     // the chat's whole cost so far, which a reopened chat brings back, so its
     // first turn's own cost can't be told apart from what came before.

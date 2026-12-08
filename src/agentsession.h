@@ -970,6 +970,7 @@ public:
     static void ensureSharedTools();
 private:
     QString firstMessageInstructions(const QJsonArray &blocks) const;
+    QString instructionsAfterCompaction(const QJsonArray &blocks) const;
     static QString everyAgentInstructionsPath();
     // The session's folder (home when the configured one is missing).
     QString effectiveCwd() const;
@@ -1449,6 +1450,11 @@ private:
     bool m_compactArmed = true; // until it compacts, then again once below the point
     bool m_compactDue = false; // a turn ended: check after it
     bool m_compacting = false; // our /compact turn runs
+    bool m_compactCommand = false; // any /compact turn (app's or user's) runs
+    bool m_compactCardSeen = false; // the agent sent a compact tool call this turn
+    qint64 m_compactBeforeTokens = 0; // context size before /compact started
+    qint64 m_compactStartedAt = 0;
+    bool m_instructionsBackDue = false; // resend instructions after compaction (!m_supportsSystemPrompt)
     std::optional<QString> m_compactRequested; // compact_after_turn's instructions
     // compact_after_turn's `then`: what the agent carries on with, sent to it
     // once that compaction is done (due), or with the user's message if that

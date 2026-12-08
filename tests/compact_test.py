@@ -21,6 +21,7 @@ COMPACT_TEST_PORT picks the port (default 18778).
 """
 
 import calendar
+import datetime
 import json
 import os
 import re
@@ -44,7 +45,7 @@ def init_params():
             "_meta": {"plasmallm": {"protocol": 22}}}
 
 
-def start_app(stage, name, cwd, compact="claude", settings=""):
+def start_app(stage, name, cwd, compact="claude", settings="", agent_args=""):
     config = os.path.join(stage, name + ".conf")
     with open(config, "w") as f:
         f.write(f"[%General]\nphoneAccess=true\nphonePort={PORT}\nautoStart=true\nshowAnimations=false\nresumeLastChat=true\n"
@@ -58,7 +59,8 @@ def start_app(stage, name, cwd, compact="claude", settings=""):
                QT_QPA_PLATFORM="offscreen", QT_FORCE_STDERR_LOGGING="1")
     env.pop("CLAUDE_CODE_AUTO_COMPACT_WINDOW", None)
     log = os.path.join(stage, name + ".log")
-    app = subprocess.Popen([pt.PREVIEW, "--config", config, "--verbose", "--command", MOCK, "--cwd", cwd],
+    cmd = f"{MOCK} {agent_args}".strip()
+    app = subprocess.Popen([pt.PREVIEW, "--config", config, "--verbose", "--command", cmd, "--cwd", cwd],
                            env=env, stdout=open(log, "w"), stderr=subprocess.STDOUT)
     return app, log
 
@@ -400,6 +402,37 @@ def plain_run(stage, gamma, log):
     phone.close()
 
 
+def plain_usage_run(stage, zeta, log):
+    wait_for_log(log, "phone access: Listening on laptop:%d" % PORT)
+    phone = Phone(OWN_PHONE, "phone, non-Claude /compact")
+    sid = phone.request("initialize", init_params())["_meta"]["plasmallm"]["sessionId"]
+    before = len(compacts(stage))
+    # First turn crosses compactAt: triggers plain /compact with usage_update only (no Claude compact card).
+    prompt(phone, sid, "context 300000")
+    sent = compacts(stage)[before:]
+    check(sent == ["/compact"], "non-Claude agent gets plain /compact", sent)
+    check("Compacted the chat: 300k → 15k tokens" in transcript(log),
+          "chat shows token drop notice even without Claude's compact tool call", transcript(log)[-600:])
+    day = os.path.join(stage, "data", "plasmallm", "tokens", datetime.date.today().isoformat() + ".jsonl")
+    comp_lines = [json.loads(line) for line in open(day) if json.loads(line).get("chat") == sid and "compaction" in json.loads(line)]
+    check(len(comp_lines) == 1 and comp_lines[0]["compaction"].get("by") == "app"
+          and comp_lines[0]["compaction"].get("before") == 300000 and comp_lines[0]["compaction"].get("after") == 15000,
+          "token log records non-Claude compaction so tool counts reset", comp_lines)
+    # Next turn after compaction gets Plasma LLM's instructions again (once only, hidden in <system-reminder>).
+    prompt(phone, sid, "say After compact")
+    prompt(phone, sid, "say Second after compact")
+    with open(os.path.join(stage, "store.json")) as f:
+        updates = json.load(f)["sessions"].get(sid, {}).get("updates", [])
+    reminders = [u["content"]["text"] for u in updates
+                 if u.get("sessionUpdate") == "user_message_chunk"
+                 and "You are running inside Plasma LLM" in u["content"].get("text", "")]
+    check(len(reminders) == 2 and "repeated after the compaction" in reminders[1],
+          "agent without systemPrompt gets instructions again once after compaction", [r[:120] for r in reminders])
+    check("repeated after the compaction" not in transcript(log),
+          "repeated instructions stay hidden from the chat")
+    phone.close()
+
+
 def none_run(stage, delta, log):
     wait_for_log(log, "phone access: Listening on laptop:%d" % PORT)
     phone = Phone(OWN_PHONE, "phone, no /compact")
@@ -511,7 +544,7 @@ def main():
     if not os.path.exists(pt.PREVIEW):
         sys.exit(f"Build first: {pt.PREVIEW} is missing")
     stage = tempfile.mkdtemp(prefix="plasmallm-compact-")
-    folders = {name: os.path.join(stage, name) for name in ("alpha", "beta", "gamma", "delta")}
+    folders = {name: os.path.join(stage, name) for name in ("alpha", "beta", "gamma", "delta", "zeta")}
     for folder in list(folders.values()) + [os.path.join(stage, "claude"), os.path.join(stage, "config", "plasmallm")]:
         os.makedirs(folder)
     # Claude's own point: the user's 400K window, less its reserve.
@@ -520,16 +553,20 @@ def main():
     print(f"Working in {stage}")
     log = None
     try:
-        runs = [("first", "alpha", "claude", "", lambda log: first_run(stage, folders["alpha"], log)),
-                ("second", "alpha", "claude", "", None),
-                ("off", "beta", "claude", "compactAt=0\ntellLastChat=false\n", lambda log: off_run(stage, folders["beta"], log)),
-                ("plain", "gamma", "plain", "", lambda log: plain_run(stage, folders["gamma"], log)),
-                ("none", "delta", "", "", lambda log: none_run(stage, folders["delta"], log))]
+        runs = [("first", "alpha", "claude", "", "", lambda log: first_run(stage, folders["alpha"], log)),
+                ("second", "alpha", "claude", "", "", None),
+                ("off", "beta", "claude", "compactAt=0\ntellLastChat=false\n", "", lambda log: off_run(stage, folders["beta"], log)),
+                ("plain", "gamma", "plain", "", "", lambda log: plain_run(stage, folders["gamma"], log)),
+                ("plain-usage", "zeta", "plain-usage", "tellLastChat=false\n", "--no-system-prompt --antigravity-tools",
+                 lambda log: plain_usage_run(stage, folders["zeta"], log)),
+                ("none", "delta", "", "", "", lambda log: none_run(stage, folders["delta"], log))]
         sid = None
-        for name, folder, compact, settings, run in runs:
+        for name, folder, compact, settings, agent_args, run in runs:
             print({"first": "A chat in alpha", "second": "After a restart", "off": "With the setting off",
-                   "plain": "An agent whose /compact takes nothing", "none": "An agent without /compact"}[name])
-            app, log = start_app(stage, name, folders[folder], compact, settings)
+                   "plain": "An agent whose /compact takes nothing",
+                   "plain-usage": "An agent without systemPrompt or Claude's compact card",
+                   "none": "An agent without /compact"}[name])
+            app, log = start_app(stage, name, folders[folder], compact, settings, agent_args)
             try:
                 if name == "first":
                     sid = run(log)
