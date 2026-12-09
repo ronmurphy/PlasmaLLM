@@ -700,6 +700,320 @@ QString search(const QStringList &folders, const QString &query, int limit, bool
     return lines.join(u'\n');
 }
 
+namespace
+{
+// "## [x] 3 · 2026-12-09 10:20 · tab plasmaLLM · Claude · chat …": a pinned
+// note's heading. The number and the rest may be missing in one the user
+// wrote by hand ("## [x] Never push on a Friday"): what follows is its text.
+const QRegularExpression &pinPattern()
+{
+    static const QRegularExpression pattern(u"^## \\[([ xX])\\][ \\t]*(?:(\\d+)(?=[ \\t]*(?:·|$)))?[ \\t]*(?:·[ \\t]*)?(.*?)[ \\t]*$"_s);
+    return pattern;
+}
+
+const QRegularExpression &pinRestPattern()
+{
+    static const QRegularExpression pattern(u"^(\\d{4}-\\d{2}-\\d{2}) (\\d\\d:\\d\\d)(?: · (.*?))?(?: · chat ([0-9A-Za-z-]+))?$"_s);
+    return pattern;
+}
+
+QString pinHeading(const Pin &pin)
+{
+    QStringList parts{QString::number(pin.number)};
+    if (!pin.day.isEmpty()) {
+        parts << pin.day + u' ' + pin.time;
+    }
+    if (!pin.source.isEmpty()) {
+        parts << pin.source;
+    }
+    if (!pin.chatId.isEmpty()) {
+        parts << u"chat "_s + pin.chatId;
+    }
+    return u"## [%1] "_s.arg(pin.ticked ? u'x' : u' ') + parts.join(u" · "_s);
+}
+
+QStringList fileLines(const QString &path)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) {
+        return {};
+    }
+    QStringList lines = QString::fromUtf8(file.readAll()).split(u'\n');
+    if (!lines.isEmpty() && lines.last().isEmpty()) {
+        lines.removeLast(); // the file's last newline
+    }
+    return lines;
+}
+
+bool writeLines(const QString &path, const QStringList &lines, QString *error)
+{
+    QSaveFile file(path);
+    if (!file.open(QIODevice::WriteOnly | QIODevice::Text)) {
+        if (error) {
+            *error = file.errorString();
+        }
+        return false;
+    }
+    const QByteArray bytes = (lines.join(u'\n') + u'\n').toUtf8();
+    if (file.write(bytes) != bytes.size() || !file.commit()) {
+        if (error) {
+            *error = file.errorString();
+        }
+        return false;
+    }
+    return true;
+}
+
+QList<Pin> parsePins(const QString &path, const QStringList &lines)
+{
+    QList<Pin> pins;
+    QStringList body;
+    const auto close = [&] {
+        if (!pins.isEmpty()) {
+            pins.last().text = QString(pins.last().text + u'\n' + body.join(u'\n')).trimmed();
+        }
+        body.clear();
+    };
+    int number = 0;
+    int highest = 0;
+    QList<qsizetype> unnumbered;
+    for (const QString &line : lines) {
+        ++number;
+        if (const QRegularExpressionMatch match = pinPattern().match(line); match.hasMatch()) {
+            close();
+            Pin pin;
+            pin.ticked = match.captured(1) != u" "_s;
+            pin.number = match.captured(2).toInt();
+            pin.file = path;
+            pin.line = number;
+            const QString rest = match.captured(3);
+            if (const QRegularExpressionMatch parts = pinRestPattern().match(rest); parts.hasMatch()) {
+                pin.day = parts.captured(1);
+                pin.time = parts.captured(2);
+                pin.source = parts.captured(3);
+                pin.chatId = parts.captured(4);
+            } else {
+                pin.text = rest; // written by hand: the heading is its first line
+            }
+            if (pin.number > 0) {
+                highest = std::max(highest, pin.number);
+            } else {
+                unnumbered << pins.size();
+            }
+            pins << pin;
+        } else {
+            body << line;
+        }
+    }
+    close();
+    // Hand-written ones get the next numbers, kept once the app writes the file.
+    for (const qsizetype index : std::as_const(unnumbered)) {
+        pins[index].number = ++highest;
+    }
+    // Two with one number (copied by hand): the later one gets a new one.
+    QSet<int> seen;
+    for (Pin &pin : pins) {
+        if (seen.contains(pin.number)) {
+            pin.number = ++highest;
+        }
+        seen.insert(pin.number);
+    }
+    pins.removeIf([](const Pin &pin) {
+        return pin.text.isEmpty();
+    });
+    return pins;
+}
+
+const Pin *findPin(const QList<Pin> &pins, int number)
+{
+    const auto it = std::find_if(pins.cbegin(), pins.cend(), [number](const Pin &pin) {
+        return pin.number == number;
+    });
+    return it == pins.cend() ? nullptr : &*it;
+}
+}
+
+QString pinsFile(const QString &folder)
+{
+    return folder + u"/pinned.md"_s;
+}
+
+QList<Pin> pins(const QString &folder)
+{
+    const QString path = pinsFile(folder);
+    return parsePins(path, fileLines(path));
+}
+
+qsizetype tickedChars(const QList<Pin> &pins)
+{
+    qsizetype chars = 0;
+    for (const Pin &pin : pins) {
+        if (pin.ticked) {
+            chars += pin.text.size();
+        }
+    }
+    return chars;
+}
+
+int addPin(const QString &folder, const QString &project, const Pin &given, QString *error)
+{
+    const auto fail = [error](const QString &why) {
+        if (error) {
+            *error = why;
+        }
+        return 0;
+    };
+    const QString text = given.text.trimmed();
+    if (text.isEmpty()) {
+        return fail(u"the note is empty"_s);
+    }
+    if (text.size() > MaxPinChars) {
+        return fail(u"that's %1 characters: keep a pinned note under %2, the decision or rule in a few lines"_s.arg(text.size()).arg(MaxPinChars));
+    }
+    if (!QDir().mkpath(folder)) {
+        return fail(u"couldn't make the folder %1"_s.arg(folder));
+    }
+    const QString path = pinsFile(folder);
+    QStringList lines = fileLines(path);
+    const QList<Pin> existing = parsePins(path, lines);
+    for (const Pin &pin : existing) {
+        if (pin.text == text) {
+            return fail(u"it's pinned already, as #%1%2"_s.arg(pin.number).arg(pin.ticked ? QString() : u" (unticked)"_s));
+        }
+    }
+    if (tickedChars(existing) + text.size() > MaxTickedChars) {
+        return fail(u"the ticked notes would come to more than %1 characters, about %2 tokens with every compaction and new "
+                    "chat: untick or shorten one first"_s.arg(MaxTickedChars)
+                        .arg(MaxTickedChars / 4));
+    }
+    Pin pin = given;
+    pin.ticked = true;
+    pin.number = 1;
+    for (const Pin &other : existing) {
+        pin.number = std::max(pin.number, other.number + 1);
+    }
+    if (lines.isEmpty()) {
+        lines << u"# %1's pinned notes"_s.arg(project) << QString()
+              << u"Decisions and rules for every chat in this project. Ticked ones ([x]) go to the agents after each "
+                 "compaction and with each new chat's first message; unticked ones ([ ]) are kept but not sent. Edit "
+                 "freely; keep each note's \"## [x]\" line."_s;
+    }
+    // A line of the note shaped like a heading would split it when read.
+    QStringList body = text.split(u'\n');
+    for (QString &line : body) {
+        if (pinPattern().match(line).hasMatch() || headingPattern().match(line).hasMatch()) {
+            line.prepend(u'#');
+        }
+    }
+    lines << QString() << pinHeading(pin) << QString() << body;
+    QString why;
+    if (!writeLines(path, lines, &why)) {
+        return fail(why);
+    }
+    return pin.number;
+}
+
+bool setPinTicked(const QString &folder, int number, bool ticked, QString *error)
+{
+    const QString path = pinsFile(folder);
+    QStringList lines = fileLines(path);
+    const QList<Pin> all = parsePins(path, lines);
+    const Pin *pin = findPin(all, number);
+    if (!pin) {
+        if (error) {
+            *error = u"there's no pinned note #%1"_s.arg(number);
+        }
+        return false;
+    }
+    if (pin->ticked == ticked) {
+        return true;
+    }
+    if (ticked && tickedChars(all) + pin->text.size() > MaxTickedChars) {
+        if (error) {
+            *error = u"the ticked notes would come to more than %1 characters, about %2 tokens with every compaction and "
+                     "new chat: untick or shorten another first"_s.arg(MaxTickedChars)
+                         .arg(MaxTickedChars / 4);
+        }
+        return false;
+    }
+    Pin changed = *pin;
+    changed.ticked = ticked;
+    const QRegularExpressionMatch match = pinPattern().match(lines.value(pin->line - 1));
+    if (!match.hasMatch()) {
+        if (error) {
+            *error = u"the file changed: try again"_s;
+        }
+        return false;
+    }
+    if (pinRestPattern().match(match.captured(3)).hasMatch() || match.captured(3).isEmpty()) {
+        lines[pin->line - 1] = pinHeading(changed);
+    } else {
+        // Written by hand, its heading is its text's first line: only the box changes.
+        lines[pin->line - 1] = u"## [%1] %2 · %3"_s.arg(ticked ? u'x' : u' ').arg(pin->number).arg(match.captured(3));
+    }
+    return writeLines(path, lines, error);
+}
+
+bool removePin(const QString &folder, int number, QString *error)
+{
+    const QString path = pinsFile(folder);
+    QStringList lines = fileLines(path);
+    const QList<Pin> all = parsePins(path, lines);
+    const Pin *pin = findPin(all, number);
+    if (!pin) {
+        if (error) {
+            *error = u"there's no pinned note #%1"_s.arg(number);
+        }
+        return false;
+    }
+    // From its heading to the next note's (or the end), and the blank line before it.
+    qsizetype from = pin->line - 1;
+    qsizetype to = lines.size();
+    for (qsizetype i = from + 1; i < lines.size(); ++i) {
+        if (pinPattern().match(lines.at(i)).hasMatch()) {
+            to = i;
+            break;
+        }
+    }
+    if (from > 0 && lines.at(from - 1).trimmed().isEmpty()) {
+        --from;
+    }
+    lines.remove(from, to - from);
+    return writeLines(path, lines, error);
+}
+
+QString pinnedText(const QList<Pin> &pins, int *count, int *left)
+{
+    QStringList blocks;
+    qsizetype size = 0;
+    int skipped = 0;
+    for (const Pin &pin : pins) {
+        if (!pin.ticked) {
+            continue;
+        }
+        if (size + pin.text.size() > MaxTickedChars) {
+            ++skipped;
+            continue;
+        }
+        size += pin.text.size();
+        QStringList heading{u'#' + QString::number(pin.number)};
+        if (!pin.day.isEmpty()) {
+            heading << pin.day + u' ' + pin.time;
+        }
+        if (!pin.source.isEmpty()) {
+            heading << pin.source;
+        }
+        blocks << u"### "_s + heading.join(u" · "_s) + u'\n' + pin.text;
+    }
+    if (count) {
+        *count = int(blocks.size());
+    }
+    if (left) {
+        *left = skipped;
+    }
+    return blocks.join(u"\n\n"_s);
+}
+
 Notifier *Notifier::instance()
 {
     static Notifier *notifier = new Notifier;
@@ -759,7 +1073,8 @@ void Notifier::follow(const QString &folder)
         if (watched.size() + paths.size() >= MaxWatched) {
             break;
         }
-        if (const QString path = dir.filePath(name); dayFilePattern().match(name).hasMatch() && !watched.contains(path)) {
+        if (const QString path = dir.filePath(name);
+            (dayFilePattern().match(name).hasMatch() || name == u"pinned.md"_s) && !watched.contains(path)) {
             paths << path;
         }
     }

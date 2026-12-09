@@ -9,6 +9,8 @@ import "utils.js" as Utils
 // own words (journal_write), newest first, by day, with a search; this
 // project's or every project's. A click shows the entry in its day's file
 // in the Viewer; the files are the user's to edit, in their own editor.
+// Above them, this project's pinned notes (item 64): decisions and rules
+// that go to every chat here while ticked.
 ColumnLayout {
     id: journal
 
@@ -26,6 +28,11 @@ ColumnLayout {
     property string folder: ""
     // Something changed while the tab was hidden: read again when shown.
     property bool stale: true
+    // This project's pinned notes: {pins, tickedChars, maxTickedChars, maxPinChars, file}.
+    property var pinData: ({ pins: [], tickedChars: 0, maxTickedChars: 0, maxPinChars: 0, file: "" })
+    property bool pinsFolded: false
+    // Why the last change to a note didn't happen ("" when it did).
+    property string pinError: ""
 
     function refresh() {
         if (!session) {
@@ -40,7 +47,28 @@ ColumnLayout {
         entries = result.entries;
         found = result.found;
         folder = session.journalFolder();
+        pinData = session.journalPins();
     }
+
+    // The user's changes to the notes; what went wrong shows above the list.
+    function setTicked(number, ticked) {
+        pinError = session.setJournalPinTicked(number, ticked);
+        refresh();
+    }
+    function removePin(number) {
+        pinError = session.removeJournalPin(number);
+        refresh();
+    }
+
+    // The notes the search finds (every word, any case), in the file's order.
+    readonly property var shownPins: {
+        if (allProjects) {
+            return [];
+        }
+        const words = searchField.text.toLowerCase().split(/\s+/).filter(word => word !== "");
+        return pinData.pins.filter(pin => words.every(word => (pin.text + " " + pin.source).toLowerCase().indexOf(word) >= 0));
+    }
+    readonly property int tickedCount: pinData.pins.filter(pin => pin.ticked).length
 
     // Another search or list: from its newest page again.
     function restart() {
@@ -87,6 +115,13 @@ ColumnLayout {
         return Qt.formatDate(date, date.getFullYear() === today.getFullYear() ? "d MMMM" : "d MMMM yyyy");
     }
 
+    // "#3 · 9 Dec 10:20 · tab plasmaLLM · Claude": a pinned note's number, when and by whom.
+    function pinHeading(pin) {
+        const date = new Date(pin.day + "T00:00:00");
+        const when = isNaN(date.getTime()) ? "" : Qt.formatDate(date, "d MMM") + " " + pin.time;
+        return ["#" + pin.number].concat(when ? [when] : []).concat(pin.source ? [pin.source] : []).join(" · ");
+    }
+
     // An entry's Markdown for its row: its own headings as bold lines (each
     // a paragraph, not run into the next line), so they don't outweigh the
     // day's and the entry's; raw HTML escaped, as in the chat.
@@ -94,9 +129,18 @@ ColumnLayout {
         return Utils.escapeOutsideCode(text, prose => prose.replace(/^ {0,3}#{1,6}[ \t]+(.+?)[ \t#]*$/gm, "**$1**\n"));
     }
 
-    // A heading row for each day, then its entries.
+    // The pinned notes (a heading row, then each unless folded), then a
+    // heading row for each day and its entries.
     readonly property var rows: {
         const out = [];
+        if (shownPins.length > 0) {
+            out.push({ type: "pins" });
+            if (!pinsFolded) {
+                for (const pin of shownPins) {
+                    out.push(Object.assign({ type: "pin" }, pin));
+                }
+            }
+        }
         let day = "";
         for (const entry of entries) {
             if (entry.day !== day) {
@@ -141,6 +185,18 @@ ColumnLayout {
             currentIndex: journal.allProjects ? 1 : 0
             onActivated: index => journal.allProjects = index === 1
         }
+    }
+
+    Kirigami.InlineMessage {
+        objectName: "journalPinError"
+        Layout.fillWidth: true
+        Layout.leftMargin: Kirigami.Units.smallSpacing
+        Layout.rightMargin: Kirigami.Units.smallSpacing
+        type: Kirigami.MessageType.Warning
+        visible: journal.pinError !== ""
+        text: journal.pinError !== "" ? i18n("Not done: %1.", journal.pinError) : ""
+        showCloseButton: true
+        onVisibleChanged: if (!visible) journal.pinError = ""
     }
 
     Timer {
@@ -197,7 +253,7 @@ ColumnLayout {
                 id: rowLoader
                 required property var modelData
                 width: journalScroll.width - journalScroll.scrollBarRoom
-                sourceComponent: modelData.type === "day" ? dayComponent : entryComponent
+                sourceComponent: modelData.type === "day" ? dayComponent : modelData.type === "pins" ? pinsComponent : entryComponent
 
                 Component {
                     id: dayComponent
@@ -210,11 +266,57 @@ ColumnLayout {
                     }
                 }
 
+                // "Pinned", what's sent, and a button to fold the notes away.
+                Component {
+                    id: pinsComponent
+                    RowLayout {
+                        objectName: "journalPinsHeading"
+                        spacing: Kirigami.Units.smallSpacing
+
+                        QQC2.ToolButton {
+                            objectName: "journalPinsFold"
+                            Layout.leftMargin: Kirigami.Units.smallSpacing
+                            icon.name: journal.pinsFolded ? "go-next-symbolic" : "go-down-symbolic"
+                            display: QQC2.AbstractButton.IconOnly
+                            text: journal.pinsFolded ? i18n("Show the pinned notes") : i18n("Fold the pinned notes away")
+                            onClicked: journal.pinsFolded = !journal.pinsFolded
+                            QQC2.ToolTip.text: text
+                            QQC2.ToolTip.visible: hovered
+                            QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+                        }
+                        QQC2.Label {
+                            text: i18nc("the journal's pinned notes", "Pinned")
+                            color: Kirigami.Theme.highlightColor
+                            font.weight: Font.DemiBold
+                        }
+                        QQC2.Label {
+                            id: pinsSent
+                            objectName: "journalPinsSent"
+                            Layout.fillWidth: true
+                            horizontalAlignment: Text.AlignRight
+                            rightPadding: Kirigami.Units.largeSpacing
+                            elide: Text.ElideRight
+                            opacity: 0.7
+                            text: journal.tickedCount === 0 ? i18n("none sent")
+                                : i18np("1 of %2 sent · about %3 tokens", "%1 of %2 sent · about %3 tokens", journal.tickedCount,
+                                        journal.pinData.pins.length, Math.ceil(journal.pinData.tickedChars / 4))
+                            HoverHandler {
+                                id: sentHover
+                            }
+                            QQC2.ToolTip.text: i18n("Ticked notes go to every agent in this project after each compaction and with each new chat's first message, up to about %1 tokens. Unticked ones are kept but not sent.",
+                                                    Math.round(journal.pinData.maxTickedChars / 4))
+                            QQC2.ToolTip.visible: sentHover.hovered
+                            QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+                        }
+                    }
+                }
+
                 Component {
                     id: entryComponent
                     Rectangle {
                         id: entryRow
                         readonly property var entry: rowLoader.modelData
+                        readonly property bool pin: entry.type === "pin"
                         readonly property color base: Kirigami.Theme.textColor
 
                         // Shows it in its day's file; a link in it opens itself instead.
@@ -241,21 +343,76 @@ ColumnLayout {
                                 Layout.alignment: Qt.AlignTop
                                 Layout.preferredWidth: Kirigami.Units.iconSizes.small
                                 Layout.preferredHeight: Kirigami.Units.iconSizes.small
+                                visible: !entryRow.pin
                                 source: "view-pim-journal-symbolic"
                                 isMask: true
                                 color: Kirigami.Theme.neutralTextColor
+                            }
+                            // Ticked: sent to every chat here.
+                            QQC2.CheckBox {
+                                objectName: "journalPinTick"
+                                Layout.alignment: Qt.AlignTop
+                                Layout.topMargin: -Kirigami.Units.smallSpacing
+                                visible: entryRow.pin
+                                checked: entryRow.pin && entryRow.entry.ticked
+                                onToggled: journal.setTicked(entryRow.entry.number, checked)
+                                QQC2.ToolTip.text: checked ? i18n("Sent to every chat in this project: untick to keep it without sending it")
+                                                           : i18n("Kept, not sent: tick to send it to every chat in this project")
+                                QQC2.ToolTip.visible: hovered
+                                QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
                             }
                             ColumnLayout {
                                 Layout.fillWidth: true
                                 spacing: 0
 
-                                QQC2.Label {
+                                RowLayout {
                                     Layout.fillWidth: true
-                                    text: [entryRow.entry.time].concat(journal.allProjects ? [entryRow.entry.project] : [])
-                                        .concat(entryRow.entry.source ? [entryRow.entry.source] : []).join(" · ")
-                                    font.weight: Font.DemiBold
-                                    elide: Text.ElideRight
-                                    maximumLineCount: 1
+                                    spacing: 0
+
+                                    QQC2.Label {
+                                        Layout.fillWidth: true
+                                        text: entryRow.pin ? journal.pinHeading(entryRow.entry)
+                                            : [entryRow.entry.time].concat(journal.allProjects ? [entryRow.entry.project] : [])
+                                                .concat(entryRow.entry.source ? [entryRow.entry.source] : []).join(" · ")
+                                        font.weight: Font.DemiBold
+                                        elide: Text.ElideRight
+                                        maximumLineCount: 1
+                                    }
+                                    QQC2.ToolButton {
+                                        id: pinMenuButton
+                                        objectName: "journalPinMenu"
+                                        visible: entryRow.pin
+                                        Layout.preferredHeight: Kirigami.Units.iconSizes.small + Kirigami.Units.smallSpacing * 2
+                                        Layout.preferredWidth: Layout.preferredHeight
+                                        icon.name: "overflow-menu"
+                                        display: QQC2.AbstractButton.IconOnly
+                                        text: i18n("More for this note")
+                                        onClicked: pinMenu.popup(pinMenuButton, 0, pinMenuButton.height)
+                                        QQC2.ToolTip.text: text
+                                        QQC2.ToolTip.visible: hovered
+                                        QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+
+                                        QQC2.Menu {
+                                            id: pinMenu
+                                            QQC2.MenuItem {
+                                                icon.name: "document-preview"
+                                                text: i18n("Show It in the Viewer")
+                                                onTriggered: journal.openRequested(entryRow.entry.file, entryRow.entry.line)
+                                            }
+                                            QQC2.MenuItem {
+                                                icon.name: "document-edit"
+                                                text: i18n("Edit the Pinned Notes' File")
+                                                onTriggered: FileUtils.openExternally(entryRow.entry.file)
+                                            }
+                                            QQC2.MenuSeparator {}
+                                            QQC2.MenuItem {
+                                                objectName: "journalPinRemove"
+                                                icon.name: "edit-delete"
+                                                text: i18n("Remove…")
+                                                onTriggered: removeDialog.ask(entryRow.entry.number, entryRow.entry.text)
+                                            }
+                                        }
+                                    }
                                 }
                                 // About its first 6 lines: the whole entry is a click away, in the Viewer.
                                 Item {
@@ -293,7 +450,8 @@ ColumnLayout {
                                         selectionColor: Kirigami.Theme.highlightColor
                                         selectedTextColor: Kirigami.Theme.highlightedTextColor
                                         font: Kirigami.Theme.defaultFont
-                                        opacity: 0.85
+                                        // An unticked note is kept, not sent: fainter.
+                                        opacity: entryRow.pin && !entryRow.entry.ticked ? 0.5 : 0.85
                                         onLinkActivated: link => Qt.openUrlExternally(link)
                                         // Lists indented by a grid unit, not Qt's 40 px.
                                         Component.onCompleted: FileUtils.setIndentWidth(textDocument, Kirigami.Units.gridUnit)
@@ -340,7 +498,8 @@ ColumnLayout {
                         TapHandler {
                             onTapped: entryRow.open()
                         }
-                        QQC2.ToolTip.text: i18n("Show it in the Viewer, in its day's file")
+                        QQC2.ToolTip.text: entryRow.pin ? i18n("Show it in the Viewer, in the pinned notes' file")
+                                                        : i18n("Show it in the Viewer, in its day's file")
                         QQC2.ToolTip.visible: entryHover.hovered
                         QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay * 2
                     }
@@ -356,7 +515,7 @@ ColumnLayout {
                     : journal.allProjects ? i18n("No project has a journal entry yet")
                     : i18n("No journal entries in this project yet")
                 explanation: searchField.text.trim() !== "" ? ""
-                    : i18n("The agents write where they are here with journal_write: what's done and what's next. A compacted chat gets its last entry back, and a new chat the newest one.")
+                    : i18n("The agents write where they are here with journal_write: what's done and what's next. A compacted chat gets its last entries back, and a new chat the newest ones. Pinned notes go to every chat.")
             }
         }
     }
@@ -366,6 +525,16 @@ ColumnLayout {
         Layout.margins: Kirigami.Units.smallSpacing
         spacing: Kirigami.Units.smallSpacing
 
+        QQC2.Button {
+            objectName: "journalPinAdd"
+            icon.name: "pin"
+            text: i18n("Pin a Note…")
+            enabled: journal.folder !== ""
+            onClicked: pinDialog.open()
+            QQC2.ToolTip.text: i18n("A decision or rule for every chat in this project, sent while it's ticked. Agents pin one when you ask them to.")
+            QQC2.ToolTip.visible: hovered
+            QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+        }
         QQC2.Button {
             icon.name: "document-edit"
             text: journal.hasToday || journal.editFile === "" ? i18n("Edit Today's File") : i18n("Edit the Newest Day's File")
@@ -384,5 +553,108 @@ ColumnLayout {
             QQC2.ToolTip.visible: hovered
             QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
         }
+    }
+
+    // The user's own note, pinned as written (private details taken out).
+    Kirigami.Dialog {
+        id: pinDialog
+        objectName: "journalPinDialog"
+        parent: QQC2.Overlay.overlay
+        title: i18n("Pin a Note")
+        preferredWidth: Kirigami.Units.gridUnit * 26
+        padding: Kirigami.Units.largeSpacing
+        standardButtons: Kirigami.Dialog.Cancel
+        property string error: ""
+
+        // Cleared before it shows, so nothing typed while it opens is lost.
+        onAboutToShow: {
+            error = "";
+            pinText.text = "";
+        }
+        onOpened: pinText.forceActiveFocus()
+
+        function pin() {
+            const text = pinText.text.trim();
+            if (text === "") {
+                return;
+            }
+            error = journal.session.addJournalPin(text);
+            if (error === "") {
+                journal.refresh();
+                close();
+            }
+        }
+
+        customFooterActions: [
+            Kirigami.Action {
+                icon.name: "pin"
+                text: i18n("Pin")
+                enabled: pinText.text.trim() !== "" && pinText.text.length <= journal.pinData.maxPinChars
+                onTriggered: pinDialog.pin()
+            }
+        ]
+
+        ColumnLayout {
+            spacing: Kirigami.Units.smallSpacing
+
+            QQC2.Label {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                text: i18n("A decision or rule, in a few lines. While it's ticked, every agent in this project gets it after each compaction and with each new chat's first message.")
+            }
+            QQC2.TextArea {
+                id: pinText
+                objectName: "journalPinText"
+                Layout.fillWidth: true
+                Layout.preferredHeight: Kirigami.Units.gridUnit * 7
+                wrapMode: TextEdit.Wrap
+                placeholderText: i18n("For example: Keep the backend Qt-only, no KDE Frameworks in src/.")
+            }
+            QQC2.Label {
+                Layout.fillWidth: true
+                horizontalAlignment: Text.AlignRight
+                opacity: 0.7
+                color: pinText.text.length > journal.pinData.maxPinChars ? Kirigami.Theme.negativeTextColor : Kirigami.Theme.textColor
+                text: i18n("%1 of %2 characters", pinText.text.length, journal.pinData.maxPinChars)
+            }
+            Kirigami.InlineMessage {
+                Layout.fillWidth: true
+                type: Kirigami.MessageType.Warning
+                visible: pinDialog.error !== ""
+                text: pinDialog.error !== "" ? i18n("Not pinned: %1.", pinDialog.error) : ""
+            }
+        }
+    }
+
+    // Removing is the user's alone, and asked: unticking keeps a note unsent.
+    Kirigami.PromptDialog {
+        id: removeDialog
+        objectName: "journalPinRemoveDialog"
+        parent: QQC2.Overlay.overlay
+        property int number: 0
+        property string noteText: ""
+        preferredWidth: Kirigami.Units.gridUnit * 24
+        padding: Kirigami.Units.largeSpacing
+        title: i18n("Remove Pinned Note #%1?", number)
+        subtitle: i18n("“%1”\n\nIt's taken out of the pinned notes' file. To stop sending it but keep it, untick it instead.",
+                       noteText.length > 200 ? noteText.slice(0, 200) + "…" : noteText)
+        standardButtons: Kirigami.Dialog.Cancel
+
+        function ask(number, text) {
+            removeDialog.number = number;
+            removeDialog.noteText = text;
+            open();
+        }
+
+        customFooterActions: [
+            Kirigami.Action {
+                icon.name: "edit-delete"
+                text: i18n("Remove")
+                onTriggered: {
+                    journal.removePin(removeDialog.number);
+                    removeDialog.close();
+                }
+            }
+        ]
     }
 }

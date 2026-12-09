@@ -169,7 +169,8 @@ def transcript(log):
 
 
 def journal_files(stage):
-    return sorted(glob.glob(os.path.join(stage, "data", "plasmallm", "journal", "*", "*.md")))
+    """The day files (not pinned.md)."""
+    return sorted(glob.glob(os.path.join(stage, "data", "plasmallm", "journal", "*", "[0-9]*.md")))
 
 
 def git(*args, cwd):
@@ -327,7 +328,92 @@ def first_run(stage, alpha, log):
     back = [t for t in user_texts(stage, fresh) if BACK in t]
     last = back[-1] if back else ""
     check("Third entry" in last and "Fourth entry" in last and "Second entry" not in last, "and 2 again after its compaction", last[:500])
+    pins_run(stage, alpha, phone, sid, fresh, log)
     return sid
+
+
+def pins_run(stage, alpha, phone, sid, fresh, log):
+    """Pinned notes (TASKLIST item 64): journal_write's pin and unpin, the
+    journal's pinned.md, and the ticked ones with every hand-back."""
+    print("Pinned notes: journal_write pins one")
+    pins_file = os.path.join(os.path.dirname(journal_files(stage)[0]), "pinned.md")
+    prompt(phone, fresh, "tool journal_write " + json.dumps({"text": "Keep the backend Qt-only. Mail rules@example.com", "pin": True}))
+    said = answer(phone, "journal_write")
+    check(said.startswith("Pinned as #1 in alpha's journal.") and "after each compaction" in said
+          and "Private details were taken out" in said, "it answers with the note's number and what happens to it", said)
+    written = open(pins_file).read() if os.path.exists(pins_file) else ""
+    check(written.startswith("# alpha's pinned notes\n") and re.search(
+        r"^## \[x\] 1 · \d{4}-\d\d-\d\d \d\d:\d\d · tab alpha · .+ · chat " + re.escape(fresh) + "$", written, re.M)
+          and "Keep the backend Qt-only. Mail (an email address)" in written,
+          "in the journal's pinned.md: ticked, numbered, when, by whom, private details out", written)
+    check("pinned note #1 for every chat in this project" in transcript(log), "the chat says so", transcript(log)[-600:])
+    prompt(phone, fresh, "tool journal_write " + json.dumps({"text": "Keep the backend Qt-only. Mail (an email address)", "pin": True}))
+    check(answer(phone, "journal_write") == "Couldn't pin it: it's pinned already, as #1.", "the same again: refused",
+          answer(phone, "journal_write"))
+    prompt(phone, fresh, "tool journal_write " + json.dumps({"text": "y" * 1300, "pin": True}))
+    check(answer(phone, "journal_write").startswith("Couldn't pin it: that's 1300 characters: keep a pinned note under 1200"),
+          "a long one: refused", answer(phone, "journal_write")[:120])
+    prompt(phone, fresh, "tool journal_write " + json.dumps({"text": "Never push on a Friday.\n## [x] not a note of its own", "pin": True}))
+    check(answer(phone, "journal_write").startswith("Pinned as #2"), "a second one", answer(phone, "journal_write"))
+
+    print("The ticked ones come back after a compaction, with the entries")
+    prompt(phone, fresh, "context 300000")
+    sent = compacts(stage)
+    check(sent and sent[-1].endswith("Keep every rule and decision the user gave, in their words."),
+          "the app's /compact asks to keep the user's rules in their words", sent[-1:])
+    prompt(phone, fresh, "context 1000")
+    back = [t for t in user_texts(stage, fresh) if BACK in t]
+    last = back[-1] if back else ""
+    check("Pinned notes in this project's journal" in last and last.find("Fourth entry") < last.find("### #1 · ")
+          < last.find("Keep the backend Qt-only.") < last.find("### #2 · ") < last.find("Never push on a Friday.")
+          < last.find("### [x] not a note of its own"),
+          "both notes, after the entries, oldest first, numbered (a heading-shaped line kept in its note)", last[-700:])
+    check("journal entries (the newest from " in transcript(log) and "and 2 pinned notes, after the compaction." in transcript(log),
+          "the chat says so", transcript(log)[-600:])
+
+    print("unpin unticks one: kept, not sent")
+    prompt(phone, fresh, 'tool journal_write {"unpin": 2}')
+    check(answer(phone, "journal_write").startswith("Unticked #2: no longer sent"), "it says so", answer(phone, "journal_write"))
+    written = open(pins_file).read()
+    check(re.search(r"^## \[ \] 2 · ", written, re.M) and "Never push on a Friday." in written, "the file keeps it, unticked",
+          written[-300:])
+    prompt(phone, fresh, 'tool journal_write {"unpin": 9}')
+    check(answer(phone, "journal_write") == "Couldn't untick it: there's no pinned note #9.", "one that isn't there",
+          answer(phone, "journal_write"))
+
+    print("One written by hand in the file counts, numbered next")
+    with open(pins_file, "a") as f:
+        f.write("\n## [x] Write a test for every change.\nAnd look at the result.\n")
+    prompt(phone, fresh, "tool journal_read {}")
+    said = answer(phone, "journal_read")
+    check(said.startswith("Pinned notes, sent to every chat here (2):") and "### #1 · " in said and "### #3\nWrite a test for "
+          "every change.\nAnd look at the result." in said and "Never push" not in said,
+          "journal_read starts with the ticked ones and their numbers", said[:600])
+
+    print("A new chat's first message brings them")
+    newer = phone.request("session/new", {"cwd": alpha, "mcpServers": []})["sessionId"]
+    prompt(phone, newer, "context 1000")
+    first = [t for t in user_texts(stage, newer) if "Pinned notes in this project's journal" in t]
+    first = first[0] if first else ""
+    check(first.find("Keep the backend Qt-only.") < first.find("Write a test for every change.") and first.find("#1") >= 0
+          and "Never push" not in first and first.find("Write a test") < first.find(NEW_CHAT),
+          "the ticked ones, before the journal's entries", first[:900])
+    check("and 2 pinned notes" in transcript(log), "the chat says so", transcript(log)[-600:])
+
+    print("What's ticked has a ceiling")
+    with open(pins_file, "w") as f:
+        f.write("# alpha's pinned notes\n" + "".join(f"\n## [x] {n} · 2026-12-01 10:00 · the user\n\n{str(n) * 1999}\n"
+                                                    for n in range(1, 5)))
+    prompt(phone, newer, "tool journal_write " + json.dumps({"text": "One more.", "pin": True}))
+    check(answer(phone, "journal_write").startswith("Couldn't pin it: the ticked notes would come to more than 8000 characters"),
+          "a note past it: refused", answer(phone, "journal_write")[:160])
+    with open(pins_file, "a") as f:
+        f.write("\n## [x] 5 · 2026-12-01 10:00 · the user\n\nOver the ceiling, ticked by hand.\n")
+    prompt(phone, newer, "tool journal_read {}")
+    said = answer(phone, "journal_read")
+    check(said.startswith("Pinned notes, sent to every chat here (4):") and "Over the ceiling" not in said,
+          "one ticked by hand past it isn't sent", said[:80])
+    os.remove(pins_file)
 
 
 def worktree_run(stage, tree, log):

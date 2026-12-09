@@ -296,6 +296,19 @@ Run with `--help` for all options.
     app has known record their folders.
     `journal_read` gives the newest entries or those with given words, of
     this project or every project's journal.
+    **Pinned notes** (to-do item 64) are for decisions and rules every chat
+    in the project should keep, however many compactions or new chats
+    later: an agent pins one with `journal_write`'s `pin` when you ask it
+    to (or you do, in the Journal tab), and the ticked ones go to every
+    agent in the project after each compaction and with each new chat's
+    first message (even with "Tell a new chat how the last one here ended"
+    off), after the entries. They're in the journal's `pinned.md`, yours to
+    edit (`## [x] 3 · 2026-12-09 10:20 · tab plasmaLLM · Claude`, then the
+    note; a `## [x] text` written by hand counts too), each under 1,200
+    characters and the ticked ones under 8,000 (about 2,000 tokens with
+    each hand-back); an unticked one is kept but not sent. The app's
+    `/compact` also asks the summary to keep every rule and decision you
+    gave, in your words.
   - `context_check` and `week_check`: how full the chat is and how far from
     being compacted, and the Claude plan's use; the app also tells the
     agent at 80% (see The agent's own usage below).
@@ -402,7 +415,14 @@ Run with `--help` for all options.
     its day's file in the Viewer; "Edit Today's File" opens it in your text
     editor (the files are yours to change) and "Open the Folder" the
     journal's folder. It follows the files, so an entry from any tab, or your
-    own edit, shows by itself.
+    own edit, shows by itself. Above the days, this project's **pinned
+    notes**, in their file's order: "Pinned" with how many are sent and
+    about how many tokens they add, a fold button, and each note with a
+    tick box (ticked: sent to every chat here; the ceiling's refusal shows
+    above the list), its number, when and by whom, and a ⋮ menu (show it in
+    the Viewer, edit the file, Remove…, which asks first). "Pin a Note…"
+    pins your own; the search finds notes too, and All projects leaves them
+    out.
   - **History**: the saved chats described above.
   - **Log**: raw ACP traffic and the agent's stderr, for debugging.
     The chat's More menu (⋮) can also keep a **diagnostic log** of a long
@@ -915,10 +935,15 @@ installed with the app; the window finds it next to its own program.
   project's journal (see the tools above), with the tab, agent, chat and
   time as its heading (`## 14:32 · tab plasmaLLM · Claude · chat <id>`)
   in that day's Markdown file, which the user can read and edit. It clears
-  the entry a warning asked for. **`journal_read`** (`text`, optional;
+  the entry a warning asked for. With `pin: true`, the text (under 1,200
+  characters) is pinned instead, ticked, with the next number; the same
+  text again, or one past the ticked notes' ceiling, is refused. `unpin`
+  (a note's number) unticks one: kept, not sent; only the user removes
+  notes. The chat says when an agent pins or unticks one. **`journal_read`** (`text`, optional;
   `projects`: `this` or `all`; `limit`, 1 to 20, default 5): the newest
   entries, or those with every word (any case), whole, newest first; off
-  the main thread.
+  the main thread. Without `text`, in this project, it starts with the
+  ticked pinned notes and their numbers.
 - **`compact_after_turn`** (`instructions`, optional): the chat is
   compacted when the agent's turn ends, e.g. after it finished a piece of
   work, with its instructions or else yours from Settings; a Stop drops it.

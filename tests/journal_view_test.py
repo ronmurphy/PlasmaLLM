@@ -55,7 +55,10 @@ Window {
         if (d) for (let i = 0; i < d.length; ++i) { const r = find(d[i], test); if (r) return r; }
         return null;
     }
-    function rows() { return view.rows.map(r => r.type === "day" ? "[" + r.label + "]" : r.time).join(" "); }
+    function rows() { return view.rows.map(r => r.type === "day" ? "[" + r.label + "]" : r.type === "pins" ? "[pins]"
+                                            : r.type === "pin" ? "#" + r.number : r.time).join(" "); }
+    function sentLabel() { const l = find(list(), o => o.objectName === "journalPinsSent"); return l ? l.text : ""; }
+    function ticks() { return findAll(list(), o => o.objectName === "journalPinTick" && o.visible); }
     function check(ok, what, detail) { console.log("CHECK " + (ok ? "ok" : "FAIL") + " " + what + (ok ? "" : ": " + detail)); }
     function search(text) { win.find(view, o => ("placeholderText" in o)).text = text; }
     function list() { return find(view, o => o.objectName === "journalList"); }
@@ -121,6 +124,28 @@ Window {
         { run: () => search("zebra"),
           later: () => check(list().count === 0 && placeholder().visible && placeholder().text.indexOf("zebra") >= 0,
                              "no match: says so", list().count + " " + placeholder().text) },
+        // Pinned notes (item 64): the journal's pinned.md, written on disk now.
+        { run: () => { search(""); view.pageSize = 300; view.restart(); console.log("STEP pins"); },
+          later: () => { check(rows().startsWith("[pins] #1 #2 #3 [@TODAY@] 20:05"), "the pinned notes first, in the file's order", rows());
+                         check(sentLabel() === "2 of 3 sent · about 8 tokens", "what's sent, and about how much", sentLabel());
+                         const boxes = ticks();
+                         check(boxes.length === 3 && boxes[0].checked && !boxes[1].checked && boxes[2].checked,
+                               "each with its tick box", boxes.map(b => b.checked).join());
+                         check(view.pinHeading(view.rows[1]).startsWith("#1 · 1 Dec 10:00 · tab alpha · Claude"),
+                               "its number, when and by whom", view.pinHeading(view.rows[1])); } },
+        { run: () => mouse.mouseClick(ticks()[1]),
+          later: () => check(view.pinData.pins[1].ticked && sentLabel().startsWith("3 of 3 sent"), "a click ticks one, in the file",
+                             JSON.stringify(view.pinData.pins[1]) + " " + sentLabel()) },
+        { run: () => search("FRIDAY"),
+          later: () => check(rows() === "[pins] #2", "a search finds notes too", rows()) },
+        { run: () => { search(""); view.allProjects = true; },
+          later: () => check(rows().indexOf("[pins]") < 0, "every project's journal: no pinned notes (they're each project's)", rows()) },
+        { run: () => { view.allProjects = false; view.pinsFolded = true; },
+          later: () => check(rows().startsWith("[pins] [@TODAY@]"), "folded: only their heading", rows()) },
+        { run: () => { view.pinsFolded = false; view.removePin(3); },
+          later: () => check(rows().startsWith("[pins] #1 #2 [@TODAY@]") && view.pinError === "", "removed: gone from the file", rows()) },
+        { run: () => view.removePin(7),
+          later: () => check(view.pinError === "there's no pinned note #7", "one that isn't there: says why", view.pinError) },
     ]
 
     Timer {
@@ -177,7 +202,7 @@ def main():
     env = dict(os.environ, HOME=work, XDG_CONFIG_HOME=os.path.join(work, "config"),
                XDG_DATA_HOME=os.path.join(work, "data"), XDG_CACHE_HOME=os.path.join(work, "cache"),
                QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software", QT_FORCE_STDERR_LOGGING="1", LC_TIME="C")
-    app = subprocess.Popen(["timeout", "40", os.path.join(ROOT, "build", "bin", "plasmallm-preview"),
+    app = subprocess.Popen(["timeout", "60", os.path.join(ROOT, "build", "bin", "plasmallm-preview"),
                             "--config", os.path.join(work, "preview.conf"), "--qml", harness],
                            env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, cwd=ROOT)
     log = []
@@ -193,6 +218,11 @@ def main():
                 text = f.read()
             with open(older, "w") as f:
                 f.write(text.replace("The recap built", "The RECAP built"))
+        if "STEP pins" in line:
+            with open(os.path.join(mine, "pinned.md"), "w") as f:
+                f.write("# alpha's pinned notes\n\n## [x] 1 · 2026-12-01 10:00 · tab alpha · Claude · chat c1\n\nQt only.\n"
+                        "\n## [ ] 2 · 2026-12-02 11:00 · the user\n\nNo pushes on a Friday.\n"
+                        "\n## [x] Tests for every change.\n")
     app.wait()
     log = "".join(log)
     checks = re.findall(r"CHECK (ok|FAIL) (.*)", log)

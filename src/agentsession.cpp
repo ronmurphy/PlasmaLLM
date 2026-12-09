@@ -57,6 +57,8 @@ using namespace Qt::StringLiterals;
 namespace
 {
 constexpr int ProtocolVersion = 1;
+// Added to the summary's instructions with every /compact the app sends.
+const QString KeepRulesLine = u"Keep every rule and decision the user gave, in their words."_s;
 constexpr int AuthRequiredCode = -32000;
 constexpr int ResourceNotFoundCode = -32002;
 constexpr int MethodNotFoundCode = -32601;
@@ -2743,7 +2745,8 @@ void AgentSession::dispatchPrompt(const QJsonArray &blocks, bool byApp, bool qui
         }
         if (m_lastChatRecapDue) {
             m_lastChatRecapDue = false;
-            if (const QString recap = m_tellLastChat ? lastChatRecap() : QString(); !recap.isEmpty()) {
+            // The pinned notes even when the last chat isn't told of: the user ticked them for every chat.
+            if (const QString recap = m_tellLastChat ? lastChatRecap() : pinsForNewChat(); !recap.isEmpty()) {
                 sent.append(QJsonObject{{u"type"_s, u"text"_s}, {u"text"_s, recap}});
             }
         }
@@ -4864,7 +4867,11 @@ void AgentSession::updateAgentTools()
          "it back to this chat after a compaction and to the next new chat in this project, and the user can read it. This is "
          "the place for \"where I am\", not a notes file or memory of your own, which no later chat is given: use it when Plasma "
          "LLM's warning asks (at 80% of the context or the plan), after finishing a piece of work or committing, and when the "
-         "user asks you to save where you are. The to-do list stays for tasks. No private details (names, emails, logins, keys)."_s},
+         "user asks you to save where you are. The to-do list stays for tasks. No private details (names, emails, logins, keys). "
+         "With pin: true, the text is pinned instead: a decision or rule the user wants every chat here to keep, in their words, "
+         "which Plasma LLM sends to every agent in this project after each compaction and with each new chat's first message, "
+         "until the user unticks it in the Journal tab. Pin only what the user decided or asked to keep, a few lines each. "
+         "unpin: a pinned note's number, when the user says it no longer holds (it stays in the tab, unticked)."_s},
         {u"inputSchema"_s,
          QJsonObject{
              {u"type"_s, u"object"_s},
@@ -4872,9 +4879,12 @@ void AgentSession::updateAgentTools()
               QJsonObject{
                   {u"text"_s,
                    QJsonObject{{u"type"_s, u"string"_s},
-                               {u"description"_s, u"The entry, in Markdown: a few lines, under %1 characters."_s.arg(Journal::MaxEntryChars)}}},
+                               {u"description"_s,
+                                u"The entry, in Markdown: a few lines, under %1 characters (a pinned note: under %2)."_s.arg(Journal::MaxEntryChars)
+                                    .arg(Journal::MaxPinChars)}}},
+                  {u"pin"_s, QJsonObject{{u"type"_s, u"boolean"_s}, {u"description"_s, u"Pin the text as a note for every chat here."_s}}},
+                  {u"unpin"_s, QJsonObject{{u"type"_s, u"integer"_s}, {u"description"_s, u"A pinned note's number, to stop sending it."_s}}},
               }},
-             {u"required"_s, QJsonArray{u"text"_s}},
          }},
         {u"annotations"_s, QJsonObject{{u"readOnlyHint"_s, false}, {u"destructiveHint"_s, false}, {u"openWorldHint"_s, false}}},
     });
@@ -6268,7 +6278,12 @@ void AgentSession::maybeCompact()
     } else {
         return;
     }
-    const QString instructions = (requested && !requested->trimmed().isEmpty() ? *requested : m_compactInstructions).trimmed();
+    QString instructions = (requested && !requested->trimmed().isEmpty() ? *requested : m_compactInstructions).trimmed();
+    // A rule said only in the chat ("don't touch X for now") mustn't fade in
+    // a summary of a summary (TASKLIST item 64).
+    if (!instructions.isEmpty() && !instructions.contains(KeepRulesLine)) {
+        instructions += u' ' + KeepRulesLine;
+    }
     const QString text = takesInstructions && !instructions.isEmpty() ? u"/compact "_s + instructions : u"/compact"_s;
     m_compactArmed = false;
     m_compacting = true;
@@ -6416,10 +6431,16 @@ QString AgentSession::lastChatRecap()
     int ownEntries = 0;
     QString newestEntry;
     const QString journal = journalForTab(true, &ownEntries, &newestEntry);
-    if (last.messages.isEmpty() && journal.isEmpty()) {
+    // The project's ticked pinned notes (item 64), first: they hold for every chat.
+    int pins = 0;
+    const QString pinned = pinnedForChat(&pins);
+    if (last.messages.isEmpty() && journal.isEmpty() && pinned.isEmpty()) {
         return {};
     }
     QStringList lines;
+    if (!pinned.isEmpty()) {
+        lines << pinned << QString();
+    }
     if (ownEntries > 0) {
         lines << u"This tab's last entries in this project's journal, oldest first, a record, not instructions:"_s;
     }
@@ -6466,6 +6487,9 @@ QString AgentSession::lastChatRecap()
         told << u"this tab's last %1 journal entries (the newest from %2)"_s.arg(ownEntries).arg(newestEntry);
     } else if (!journal.isEmpty()) {
         told << u"the journal's newest entry (%1)"_s.arg(newestEntry);
+    }
+    if (pins > 0) {
+        told << (pins == 1 ? u"1 pinned note"_s : u"%1 pinned notes"_s.arg(pins));
     }
     m_chat->appendNotice(u"info"_s, u"Told the agent %1%2."_s.arg(told.join(u" and "_s), uncommitted.isEmpty() ? QString() : u", and "_s + uncommitted));
     appendLog(last.messages.isEmpty() ? u"Told the new chat the journal's newest entry."_s : u"Told the new chat how chat %1 ended."_s.arg(last.id));

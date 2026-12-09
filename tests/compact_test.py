@@ -37,6 +37,7 @@ from phone_test import OWN_PHONE, Phone, check, wait_for_log  # noqa: E402
 pt.PORT = PORT = int(os.environ.get("COMPACT_TEST_PORT", "18778"))
 MOCK = f"{sys.executable} {os.path.join(pt.ROOT, 'tests', 'mock_agent.py')}"
 INSTRUCTIONS = "Write the older part of this chat as a short list"  # the default's start
+KEEP_RULES = "Keep every rule and decision the user gave, in their words."  # added to every /compact with instructions
 SUMMARY = "This session is being continued from a previous conversation"
 
 
@@ -165,6 +166,8 @@ def first_run(stage, alpha, log):
     sent = compacts(stage)
     check(len(sent) == 1 and sent[0].startswith("/compact " + INSTRUCTIONS) and "chat_search" in sent[0],
           "after a turn past 250K, the app sends /compact with the user's instructions", sent)
+    check(sent[0].endswith(" " + KEEP_RULES) and sent[0].count(KEEP_RULES) == 1,
+          "and a line asking to keep the user's rules in their words (item 64)", sent[0][-120:])
     check(app_turn_ended(phone, sid), "as a turn of its own (by: app), which devices see start and end", turns(phone, sid))
     said = phone.texts("user_message_chunk")
     check("/compact" not in said, "with no message of its own in the chat or on devices", said[:200])
@@ -191,7 +194,8 @@ def first_run(stage, alpha, log):
     prompt(phone, sid, 'tool compact_after_turn {"instructions": "Keep the plan"}')
     check("The chat will be compacted when this turn ends" in replies(phone), "compact_after_turn says when", replies(phone)[-300:])
     sent = compacts(stage)
-    check(len(sent) == 3 and sent[-1] == "/compact Keep the plan", "and at the turn's end, /compact with its instructions", sent[-1:])
+    check(len(sent) == 3 and sent[-1] == "/compact Keep the plan " + KEEP_RULES,
+          "and at the turn's end, /compact with its instructions (and the line about the user's rules)", sent[-1:])
     check("Compacting the chat, as the agent asked." in transcript(log), "the chat says the agent asked")
     prompt(phone, sid, 'tool compact_after_turn {}')
     sent = compacts(stage)

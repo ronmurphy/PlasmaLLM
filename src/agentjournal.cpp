@@ -47,6 +47,55 @@ QString AgentSession::journalTab() const
 void AgentSession::journalTool(int callId, const QString &tool, const QJsonObject &arguments)
 {
     const QString cwd = effectiveCwd();
+    if (tool == u"journal_write"_s && arguments.contains(u"unpin")) {
+        const int number = arguments.value(u"unpin").toInt();
+        const QString folder = Journal::folderFor(cwd);
+        QString error;
+        if (number < 1 || !Journal::setPinTicked(folder, number, false, &error)) {
+            m_toolServer->reply(callId, McpServer::textResult(u"Couldn't untick it: %1."_s.arg(error.isEmpty() ? u"give a pinned note's number"_s : error), true));
+            return;
+        }
+        Journal::Notifier::instance()->written();
+        m_chat->appendNotice(u"info"_s, u"The agent unticked pinned note #%1: it's kept in the Journal tab but no longer sent."_s.arg(number));
+        appendLog(u"The agent unticked pinned note #%1"_s.arg(number));
+        m_toolServer->reply(callId, McpServer::textResult(u"Unticked #%1: no longer sent to the chats here. It stays in the Journal tab, "
+                                                          "where the user can tick it again."_s.arg(number)));
+        return;
+    }
+    if (tool == u"journal_write"_s && arguments.value(u"pin").toBool()) {
+        const QString given = arguments.value(u"text").toString().trimmed();
+        const QString folder = Journal::folderFor(cwd);
+        const QDateTime now = QDateTime::currentDateTime();
+        Journal::Pin pin;
+        pin.day = now.toString(u"yyyy-MM-dd"_s);
+        pin.time = now.toString(u"HH:mm"_s);
+        pin.source = u"tab %1 · %2"_s.arg(journalTab(), agentName());
+        pin.chatId = m_sessionId;
+        pin.text = Journal::clean(given, cwd);
+        QString error;
+        const int number = given.isEmpty() ? 0 : Journal::addPin(folder, Journal::projectOf(folder), pin, &error);
+        if (number == 0) {
+            m_toolServer->reply(callId, McpServer::textResult(u"Couldn't pin it: %1."_s.arg(given.isEmpty() ? u"give the note's text"_s : error), true));
+            return;
+        }
+        Journal::record(cwd);
+        Journal::Notifier::instance()->written();
+        QString shown = pin.text.simplified();
+        if (shown.size() > 160) {
+            shown = shown.left(160) + u"…"_s;
+        }
+        m_chat->appendNotice(u"info"_s, u"The agent pinned note #%1 for every chat in this project (Journal tab): “%2”"_s.arg(number).arg(shown));
+        appendLog(u"The agent pinned note #%1"_s.arg(number));
+        QString answer = u"Pinned as #%1 in %2's journal. Plasma LLM sends it to every agent in this project after each "
+                         "compaction and with each new chat's first message, until the user unticks it (or you, with unpin, "
+                         "when the user says it no longer holds)."_s.arg(number)
+                             .arg(Journal::projectOf(folder));
+        if (pin.text != given) {
+            answer += u" Private details were taken out (emails, keys, the home folder's path, the user's name)."_s;
+        }
+        m_toolServer->reply(callId, McpServer::textResult(answer));
+        return;
+    }
     if (tool == u"journal_write"_s) {
         const QString given = arguments.value(u"text").toString().trimmed();
         if (given.isEmpty()) {
@@ -96,7 +145,14 @@ void AgentSession::journalTool(int callId, const QString &tool, const QJsonObjec
     const QPointer<McpServer> server = m_toolServer;
     QThreadPool::globalInstance()->start([server, callId, cwd, text, all, limit]() {
         const QStringList folders = all ? Journal::allFolders() : QStringList{Journal::folderFor(cwd)};
-        const QString answer = Journal::search(folders, text, limit, all);
+        QString answer = Journal::search(folders, text, limit, all);
+        // The ticked pinned notes first, with their numbers (for unpin).
+        if (!all && text.trimmed().isEmpty()) {
+            int count = 0;
+            if (const QString pinned = Journal::pinnedText(Journal::pins(folders.first()), &count); count > 0) {
+                answer = u"Pinned notes, sent to every chat here (%1):\n\n"_s.arg(count) + pinned + u"\n\n"_s + answer;
+            }
+        }
         QMetaObject::invokeMethod(QCoreApplication::instance(), [server, callId, answer]() {
             if (server) {
                 server->reply(callId, McpServer::textResult(answer));
@@ -144,12 +200,26 @@ QString entryBody(const Journal::Entry &entry)
     return text.size() > 1500 ? QString(text.left(1500) + u"…"_s) : text;
 }
 
-// "its journal entry of 2026-12-02 20:18", "its last 3 journal entries (the newest from …)".
-QString entriesGiven(int count, const QString &newest)
+// "its journal entry of 2026-12-02 20:18", "its last 3 journal entries (the
+// newest from …) and 2 pinned notes", "1 pinned note".
+QString entriesGiven(int count, const QString &newest, int pins = 0)
 {
-    return count == 1 ? u"its journal entry of %1"_s.arg(newest)
-                      : u"its last %1 journal entries (the newest from %2)"_s.arg(count).arg(newest);
+    QStringList given;
+    if (count == 1) {
+        given << u"its journal entry of %1"_s.arg(newest);
+    } else if (count > 1) {
+        given << u"its last %1 journal entries (the newest from %2)"_s.arg(count).arg(newest);
+    }
+    if (pins > 0) {
+        given << (pins == 1 ? u"1 pinned note"_s : u"%1 pinned notes"_s.arg(pins));
+    }
+    return given.join(u" and "_s);
 }
+
+// How the pinned notes are introduced to the agent.
+const QString PinsIntro = u"Pinned notes in this project's journal: decisions and rules the user wants every chat here to keep, "
+                          "pinned by the user or by an agent at their word, sent until the user unticks them. Keep to them; "
+                          "CLAUDE.md and what the user says now come first."_s;
 
 bool sameEntry(const Journal::Entry &a, const Journal::Entry &b)
 {
@@ -202,6 +272,32 @@ QString AgentSession::journalForTab(bool forNewChat, int *count, QString *newest
     return lines.join(u'\n').trimmed();
 }
 
+QString AgentSession::pinnedForChat(int *count)
+{
+    int given = 0;
+    int left = 0;
+    const QString pinned = Journal::pinnedText(Journal::pins(Journal::folderFor(effectiveCwd())), &given, &left);
+    if (count) {
+        *count = given;
+    }
+    if (left > 0) {
+        appendLog(u"%1 ticked pinned notes didn't fit under %2 characters and weren't sent"_s.arg(left).arg(Journal::MaxTickedChars));
+    }
+    return given > 0 ? PinsIntro + u"\n\n"_s + pinned : QString();
+}
+
+QString AgentSession::pinsForNewChat()
+{
+    int pins = 0;
+    const QString pinned = pinnedForChat(&pins);
+    if (pinned.isEmpty()) {
+        return {};
+    }
+    m_chat->appendNotice(u"info"_s, u"Told the agent %1."_s.arg(entriesGiven(0, {}, pins)));
+    appendLog(u"Told the new chat %1"_s.arg(entriesGiven(0, {}, pins)));
+    return u"<system-reminder>\nFrom Plasma LLM, sent automatically, not the user's message: "_s + pinned + u"\n</system-reminder>"_s;
+}
+
 QString AgentSession::journalBack()
 {
     // One on its way into the turn is handed back there, or with the
@@ -210,16 +306,26 @@ QString AgentSession::journalBack()
         return {};
     }
     int count = 0;
+    int pins = 0;
     QString newest;
     const QString body = journalForTab(false, &count, &newest);
-    if (body.isEmpty()) {
+    const QString pinned = pinnedForChat(&pins);
+    if (body.isEmpty() && pinned.isEmpty()) {
         return {};
     }
-    m_chat->appendNotice(u"info"_s, u"Gave the agent back %1, after the compaction."_s.arg(entriesGiven(count, newest)));
-    appendLog(u"Handed the chat %1 after a compaction"_s.arg(entriesGiven(count, newest)));
-    return u"<system-reminder>\nFrom Plasma LLM, sent automatically, not the user's message: your last entries in this project's "
-           "journal, written in this tab before the chat was compacted, oldest first, in your own words:\n\n"_s
-        + body + u"\n</system-reminder>"_s;
+    m_chat->appendNotice(u"info"_s, u"Gave the agent back %1, after the compaction."_s.arg(entriesGiven(count, newest, pins)));
+    appendLog(u"Handed the chat %1 after a compaction"_s.arg(entriesGiven(count, newest, pins)));
+    QStringList parts;
+    if (!body.isEmpty()) {
+        parts << u"your last entries in this project's journal, written in this tab before the chat was compacted, oldest "
+                 "first, in your own words:\n\n"_s
+                + body;
+    }
+    if (!pinned.isEmpty()) {
+        parts << pinned;
+    }
+    return u"<system-reminder>\nFrom Plasma LLM, sent automatically, not the user's message: "_s + parts.join(u"\n\n"_s)
+        + u"\n</system-reminder>"_s;
 }
 
 void AgentSession::steerJournalBack()
@@ -232,16 +338,25 @@ void AgentSession::steerJournalBack()
         return;
     }
     int count = 0;
+    int pins = 0;
     QString newest;
     const QString body = journalForTab(false, &count, &newest);
-    if (body.isEmpty()) {
+    const QString pinned = pinnedForChat(&pins);
+    if (body.isEmpty() && pinned.isEmpty()) {
         m_journalBackDue = false;
         return;
     }
-    const QString text = FromApp
-        + u"Your last entries in this project's journal, written in this tab before the chat was compacted, oldest first, in "
-          "your own words. Sent automatically: not the user's message or approval.\n\n"_s
-        + body;
+    QString text = FromApp;
+    if (!body.isEmpty()) {
+        text += u"Your last entries in this project's journal, written in this tab before the chat was compacted, oldest first, "
+                "in your own words. Sent automatically: not the user's message or approval.\n\n"_s
+            + body;
+    } else {
+        text += u"Sent automatically after the chat was compacted: not the user's message or approval."_s;
+    }
+    if (!pinned.isEmpty()) {
+        text += u"\n\n"_s + pinned;
+    }
     const QString sessionId = m_sessionId;
     m_journalSteering = true;
     // promptRequired: should the turn end on the way, the adapter says so,
@@ -251,14 +366,14 @@ void AgentSession::steerJournalBack()
         QJsonObject{{u"sessionId"_s, sessionId},
                     {u"prompt"_s, QJsonArray{QJsonObject{{u"type"_s, u"text"_s}, {u"text"_s, text}}}},
                     {u"_meta"_s, QJsonObject{{u"steering"_s, QJsonObject{{u"idleBehavior"_s, u"promptRequired"_s}}}}}},
-        [this, sessionId, text, count, newest](const QJsonValue &result) {
+        [this, sessionId, text, count, newest, pins](const QJsonValue &result) {
             m_journalSteering = false;
             if (sessionId != m_sessionId || result.toObject().value(u"outcome").toString() != u"injected"_s) {
                 return;
             }
             m_journalBackDue = false;
-            m_chat->appendNotice(u"info"_s, u"Gave the agent back %1, after it compacted the chat."_s.arg(entriesGiven(count, newest)));
-            appendLog(u"Handed the chat %1 during the turn it compacted in"_s.arg(entriesGiven(count, newest)));
+            m_chat->appendNotice(u"info"_s, u"Gave the agent back %1, after it compacted the chat."_s.arg(entriesGiven(count, newest, pins)));
+            appendLog(u"Handed the chat %1 during the turn it compacted in"_s.arg(entriesGiven(count, newest, pins)));
             showSteeredMessage(sessionId, text);
         },
         [this](int, const QString &, const QJsonValue &) {
@@ -359,4 +474,62 @@ QVariantMap AgentSession::journalEntries(const QString &query, bool all, int lim
 QString AgentSession::journalFolder()
 {
     return Journal::folderFor(effectiveCwd());
+}
+
+QVariantMap AgentSession::journalPins()
+{
+    const QString folder = Journal::folderFor(effectiveCwd());
+    Journal::Notifier::instance()->watch({folder});
+    const QList<Journal::Pin> pins = Journal::pins(folder);
+    QVariantList list;
+    for (const Journal::Pin &pin : pins) {
+        list << QVariantMap{{u"number"_s, pin.number}, {u"ticked"_s, pin.ticked}, {u"day"_s, pin.day},   {u"time"_s, pin.time},
+                            {u"source"_s, pin.source}, {u"chatId"_s, pin.chatId}, {u"text"_s, pin.text}, {u"file"_s, pin.file},
+                            {u"line"_s, pin.line}};
+    }
+    return QVariantMap{{u"pins"_s, list},
+                       {u"tickedChars"_s, Journal::tickedChars(pins)},
+                       {u"maxTickedChars"_s, Journal::MaxTickedChars},
+                       {u"maxPinChars"_s, Journal::MaxPinChars},
+                       {u"file"_s, Journal::pinsFile(folder)}};
+}
+
+QString AgentSession::setJournalPinTicked(int number, bool ticked)
+{
+    QString error;
+    if (!Journal::setPinTicked(Journal::folderFor(effectiveCwd()), number, ticked, &error)) {
+        return error;
+    }
+    Journal::Notifier::instance()->written();
+    return {};
+}
+
+QString AgentSession::removeJournalPin(int number)
+{
+    QString error;
+    if (!Journal::removePin(Journal::folderFor(effectiveCwd()), number, &error)) {
+        return error;
+    }
+    Journal::Notifier::instance()->written();
+    return {};
+}
+
+QString AgentSession::addJournalPin(const QString &text)
+{
+    const QString cwd = effectiveCwd();
+    const QString folder = Journal::folderFor(cwd);
+    const QDateTime now = QDateTime::currentDateTime();
+    Journal::Pin pin;
+    pin.day = now.toString(u"yyyy-MM-dd"_s);
+    pin.time = now.toString(u"HH:mm"_s);
+    pin.source = u"the user"_s;
+    // Sent to every agent: no private details, as in the agents' own.
+    pin.text = Journal::clean(text, cwd);
+    QString error;
+    if (Journal::addPin(folder, Journal::projectOf(folder), pin, &error) == 0) {
+        return error;
+    }
+    Journal::record(cwd);
+    Journal::Notifier::instance()->written();
+    return {};
 }

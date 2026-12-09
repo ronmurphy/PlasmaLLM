@@ -78,6 +78,45 @@ QList<Entry> find(const QStringList &folders, const QString &query, int *total =
 // with every word of `query` (any case). `withProject` names each one's project.
 QString search(const QStringList &folders, const QString &query, int limit, bool withProject);
 
+// Pinned notes (TASKLIST item 64): decisions and rules the user wants every
+// chat in the project to keep, however many compactions and new chats
+// later. In the journal's pinned.md, the user's to edit:
+// "## [x] 3 · 2026-12-09 10:20 · tab plasmaLLM · Claude · chat …", then the
+// note. Ticked ones go back with the journal's entries after a compaction
+// and with a new chat's first message; unticked ones are kept, not sent.
+struct Pin {
+    int number = 0; // stays the note's while it's there
+    bool ticked = true;
+    QString day; // when pinned
+    QString time;
+    QString source; // "tab plasmaLLM · Claude", or "the user"
+    QString chatId;
+    QString text;
+    QString file;
+    int line = 0; // its heading's line, from 1
+};
+
+// A note is a few lines; what's ticked is sent again and again, so it has a
+// ceiling too (about 2,000 tokens).
+constexpr qsizetype MaxPinChars = 1200;
+constexpr qsizetype MaxTickedChars = 8000;
+
+QString pinsFile(const QString &folder);
+// The journal's pinned notes, in the file's order.
+QList<Pin> pins(const QString &folder);
+// What the ticked ones come to, in characters.
+qsizetype tickedChars(const QList<Pin> &pins);
+// Adds a ticked note; its number, or 0 with `error` (too long, past the
+// ticked ceiling, already pinned, or the file couldn't be written).
+int addPin(const QString &folder, const QString &project, const Pin &pin, QString *error = nullptr);
+// Ticks or unticks note `number`; false with `error` (not there, or ticking
+// it would pass the ceiling).
+bool setPinTicked(const QString &folder, int number, bool ticked, QString *error = nullptr);
+bool removePin(const QString &folder, int number, QString *error = nullptr);
+// The ticked notes as handed to an agent, oldest first, as many as fit
+// under the ceiling; `count` and `left` (those that didn't fit) if wanted.
+QString pinnedText(const QList<Pin> &pins, int *count = nullptr, int *left = nullptr);
+
 // For the Journal side tab: changed() when an entry is written here, or a
 // journal's files change on disk (the user's edits, another copy of the app),
 // for the journals watch() was given. One for the app.

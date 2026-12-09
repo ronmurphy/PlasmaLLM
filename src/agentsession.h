@@ -794,6 +794,14 @@ public:
     Q_INVOKABLE QVariantMap journalEntries(const QString &query, bool all, int limit);
     // This project's journal folder (made by the first entry).
     Q_INVOKABLE QString journalFolder();
+    // The journal's pinned notes (TASKLIST item 64): {pins: [{number, ticked,
+    // day, time, source, chatId, text, file, line}], tickedChars, maxTickedChars,
+    // maxPinChars, file}.
+    Q_INVOKABLE QVariantMap journalPins();
+    // The user's own changes to them, from the Journal tab: "" when done, else why not.
+    Q_INVOKABLE QString setJournalPinTicked(int number, bool ticked);
+    Q_INVOKABLE QString removeJournalPin(int number);
+    Q_INVOKABLE QString addJournalPin(const QString &text);
 
 Q_SIGNALS:
     // A journal changed (an entry written in any tab, or its files on disk).
@@ -1078,6 +1086,12 @@ private:
     // when newer (for a new chat: always); "" when there's nothing to give.
     // `count`: its own entries; `newest`: the newest's day and time.
     QString journalForTab(bool forNewChat, int *count = nullptr, QString *newest = nullptr);
+    // The project's ticked pinned notes with a line saying what they are, or
+    // ""; `count`: how many.
+    QString pinnedForChat(int *count = nullptr);
+    // Those alone, as a reminder block for a new chat's first message, when
+    // the last chat isn't told of (Settings); or "".
+    QString pinsForNewChat();
     // This tab's last entries, after a compaction, as a reminder block; or "".
     QString journalBack();
     // The entries back into the turn Claude compacted by itself in (steering).
