@@ -2742,13 +2742,19 @@ void AgentSession::dispatchPrompt(const QJsonArray &blocks, bool byApp, bool qui
             }
             finishRemoteControlCommand(true);
             // Non-Claude agents (Antigravity, Codex) don't emit Claude's
-            // compact tool call. Some emit the dropped usage_update during
-            // /compact; others (Antigravity 1.5.25, observed 2026-12-08) send
-            // the summarization call's usage (after >= before) during /compact
-            // and only send the smaller context on the next turn's first
-            // usage_update. Count it as a compaction only once a drop is seen.
+            // compact tool call. Set the "with the next message" reminders
+            // straight away when /compact ends normally so the very next turn
+            // gets the journal and (without systemPrompt) instructions, even
+            // when the agent reports the smaller context only on that turn's
+            // first usage_update (Antigravity 1.5.25, observed 2026-12-08).
+            // The notice, token log entry and model-switch arming still wait
+            // until a real context drop is seen.
             const bool wasCompactCommand = std::exchange(m_compactCommand, false);
             if (wasCompactCommand && !m_compactCardSeen && stopReason == u"end_turn"_s) {
+                m_journalBackDue = true;
+                if (!m_supportsSystemPrompt) {
+                    m_instructionsBackDue = true;
+                }
                 const qint64 durationMs = m_compactStartedAt > 0 ? qMax<qint64>(0, nowMs() - m_compactStartedAt) : 0;
                 const qint64 before = m_compactBeforeTokens;
                 const qint64 after = m_contextUsed;
@@ -3679,6 +3685,9 @@ void AgentSession::applyToolCall(const QJsonObject &update, bool isNew)
             }
             if (!m_replaying) {
                 m_compactCardSeen = true;
+                if (!m_supportsSystemPrompt) {
+                    m_instructionsBackDue = true;
+                }
                 compactionSeen(); // a switch the user approved, when this turn ends
             }
             // Its last journal entry goes back into the running turn when it
@@ -6052,7 +6061,6 @@ void AgentSession::finishPlainCompaction(const QString &by, qint64 before, qint6
 {
     m_chat->appendNotice(u"info"_s, u"Compacted the chat: %1 → %2 tokens%3"_s.arg(tokensText(before), tokensText(after), tookText(durationMs)));
     m_tokenLog.recordCompaction(by, before, after, durationMs);
-    m_journalBackDue = true;
     compactionSeen();
 }
 

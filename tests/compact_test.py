@@ -447,7 +447,8 @@ def plain_usage_deferred_run(stage, eta, log):
     day = os.path.join(stage, "data", "plasmallm", "tokens", datetime.date.today().isoformat() + ".jsonl")
     comp_before = [json.loads(line) for line in open(day) if json.loads(line).get("chat") == sid and "compaction" in json.loads(line)]
     check(len(comp_before) == 0, "no compaction logged before the drop arrives", comp_before)
-    # Next turn brings the dropped usage_update (15k): now compaction is recorded and noticed.
+    # Very next turn carries the repeated instructions immediately (not a turn late)
+    # and brings the dropped usage_update (15k): now compaction is recorded and noticed.
     prompt(phone, sid, "say After deferred compact")
     check("Compacted the chat: 300k → 15k tokens" in transcript(log),
           "deferred drop shows compaction notice with original before-tokens", transcript(log)[-600:])
@@ -455,16 +456,22 @@ def plain_usage_deferred_run(stage, eta, log):
     check(len(comp_after) == 1 and comp_after[0]["compaction"].get("by") == "app"
           and comp_after[0]["compaction"].get("before") == 300000 and comp_after[0]["compaction"].get("after") == 15000,
           "token log records deferred compaction once the drop arrives", comp_after)
-    # Next turn after the drop gets Plasma LLM's instructions again (once only).
-    prompt(phone, sid, "say Instructions turn")
-    prompt(phone, sid, "say Second instructions turn")
     with open(os.path.join(stage, "store.json")) as f:
         updates = json.load(f)["sessions"].get(sid, {}).get("updates", [])
     reminders = [u["content"]["text"] for u in updates
                  if u.get("sessionUpdate") == "user_message_chunk"
                  and "You are running inside Plasma LLM" in u["content"].get("text", "")]
     check(len(reminders) == 2 and "repeated after the compaction" in reminders[1],
-          "deferred-drop agent without systemPrompt gets instructions again once", [r[:120] for r in reminders])
+          "very next prompt after /compact carries repeated instructions immediately", [r[:120] for r in reminders])
+    # A second turn after the deferred drop does not re-send instructions again.
+    prompt(phone, sid, "say Second turn after deferred compact")
+    with open(os.path.join(stage, "store.json")) as f:
+        updates = json.load(f)["sessions"].get(sid, {}).get("updates", [])
+    reminders = [u["content"]["text"] for u in updates
+                 if u.get("sessionUpdate") == "user_message_chunk"
+                 and "You are running inside Plasma LLM" in u["content"].get("text", "")]
+    check(len(reminders) == 2,
+          "deferred drop does not re-send instructions a second time", [r[:120] for r in reminders])
     phone.close()
 
 
@@ -486,12 +493,6 @@ def plain_usage_nodrop_run(stage, theta, log):
     day = os.path.join(stage, "data", "plasmallm", "tokens", datetime.date.today().isoformat() + ".jsonl")
     comp_lines = [json.loads(line) for line in open(day) if json.loads(line).get("chat") == sid and "compaction" in json.loads(line)]
     check(len(comp_lines) == 0, "token log does not record a compaction without a drop", comp_lines)
-    with open(os.path.join(stage, "store.json")) as f:
-        updates = json.load(f)["sessions"].get(sid, {}).get("updates", [])
-    reminders = [u["content"]["text"] for u in updates
-                 if u.get("sessionUpdate") == "user_message_chunk"
-                 and "You are running inside Plasma LLM" in u["content"].get("text", "")]
-    check(len(reminders) == 1, "instructions are not resent when /compact did not drop context", [r[:120] for r in reminders])
     phone.close()
 
 

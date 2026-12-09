@@ -265,9 +265,6 @@ bool AgentSession::answerModelSwitch(const QString &key, const QString &choice)
 
 void AgentSession::compactionSeen()
 {
-    if (!m_supportsSystemPrompt) {
-        m_instructionsBackDue = true;
-    }
     if (m_modelSwitch && m_modelSwitch->approved && !m_modelSwitching) {
         m_modelSwitch->armed = true;
         saveModelSwitch();
