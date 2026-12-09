@@ -161,13 +161,18 @@ agent process. The phone is a second screen for the chat open in PlasmaLLM.
   answered is ignored, and so is an answer of `cancelled`: it never stops
   the turn (`session/cancel` does).
   When the agent's own options have no `allow_always` (Antigravity offers
-  only Allow and Deny), PlasmaLLM adds one of its own after the agent's
-  Allow (version 21): `{"optionId": "plasmallm-allow-in-chat", "name":
-  "Always allow note_send in this chat", "kind": "allow_always"}`. Answered
-  with it, PlasmaLLM tells the agent Allow and answers that chat's later
-  requests for the same tool (a command: the same command) itself, until
-  it quits; those never reach the devices. A device shows it like any
-  option.
+  only Allow and Deny), PlasmaLLM adds its own after the agent's Allow:
+  - `{"optionId": "plasmallm-allow-in-chat", "name": "Always allow note_send in this chat", "kind": "allow_always"}`
+    (version 21, saved across restarts in version 35; chat rules unused
+    for 30 days are dropped).
+  - `{"optionId": "plasmallm-allow-in-project", "name": "Always allow note_send in this project", "kind": "allow_always"}`
+    (version 35): offered when the chat has a project folder (not the home
+    folder or `/`), except for `restart_app` (which always asks before
+    restarting and dropping devices).
+  Answered with either, PlasmaLLM tells the agent Allow and answers later
+  requests for the same tool (a command: the same command) itself—in that
+  chat, or in every chat of that agent in that project; those never reach
+  the devices. A device shows both as plain options.
 - Chat titles (`session/list`, `session_info_update`, `tabs[].title`) come
   without the `<system-reminder>` block PlasmaLLM sends with a new chat's
   first message to an agent that takes no ACP `systemPrompt` (2026-11-28,
@@ -1617,6 +1622,12 @@ note here.
   `cwd` and `io.github.plasmallm/agent` in its calls; `apps` in
   `_plasmallm/state` and its tabs; and `notifications/tools/list_changed`
   read. An `acp` entry without a `kind` is the tablet, as before.
+- **35** (2026-12-08): persistent "Always allow" for agents without their
+  own `allow_always` (above, under `session/request_permission`):
+  `plasmallm-allow-in-project` (`kind: "allow_always"`, `"Always allow …
+  in this project"`, except for `restart_app` or outside a project folder),
+  and both chat and project rules saved across restarts. Nothing changes
+  for a device: it shows the option like any other.
 
 ## Version 2: the tablet
 

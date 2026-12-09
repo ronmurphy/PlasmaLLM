@@ -115,7 +115,7 @@ def run(work, project, log):
     app = Phone(OWN_PHONE, "app")
     init = app.request("initialize", init_params(34))
     meta = init["_meta"]["plasmallm"]
-    check(meta.get("protocol") == 34, "Plasma LLM says protocol 34", meta.get("protocol"))
+    check(meta.get("protocol") == 35, "Plasma LLM says protocol 35", meta.get("protocol"))
     check(init["agentCapabilities"].get("mcpCapabilities", {}).get("acp") is True, "a companion gets the acp capability")
     sid = meta["sessionId"]
     app.request("session/load", {"sessionId": sid, "cwd": project, "mcpServers": []})

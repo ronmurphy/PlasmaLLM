@@ -59,6 +59,7 @@ target_sources(plasmallmbackend PRIVATE
     toolnames.cpp toolnames.h
     pixelpeople.cpp pixelpeople.h
     agentkeys.cpp agentkeys.h
+    allowrules.cpp allowrules.h
     pixelsprites.cpp pixelsprites.h
     appstatus.cpp appstatus.h
     qtmessages.cpp qtmessages.h

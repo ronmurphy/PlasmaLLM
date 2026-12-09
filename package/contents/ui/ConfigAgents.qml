@@ -74,10 +74,14 @@ Kirigami.ScrollablePage {
         AgentKeys {
             id: agentKeys
         }
+        AllowRules {
+            id: allowRules
+        }
         AgentCatalog {
             id: keyAgents
         }
         ColumnLayout {
+            id: keysColumn
             Kirigami.FormData.label: i18n("Keys:")
             Layout.fillWidth: true
             Layout.maximumWidth: Kirigami.Units.gridUnit * 28
@@ -100,7 +104,7 @@ Kirigami.ScrollablePage {
                     QQC2.Label {
                         Layout.fillWidth: true
                         elide: Text.ElideMiddle
-                        text: i18n("%1 for %2", keyRow.modelData.name, keyRow.parent.agentName(keyRow.modelData.agent))
+                        text: i18n("%1 for %2", keyRow.modelData.name, keysColumn.agentName(keyRow.modelData.agent))
                         font: Kirigami.Theme.fixedWidthFont
                     }
                     QQC2.Button {
@@ -152,6 +156,49 @@ Kirigami.ScrollablePage {
             }
             SettingNote {
                 text: i18n("A key goes to that agent as an environment variable when it next starts (open a new tab, or restart the app). It's kept in %1, readable only by you, and isn't shown again here: add the same name to replace it.", FileUtils.displayPath(agentKeys.path()))
+            }
+        }
+
+        ColumnLayout {
+            Kirigami.FormData.label: i18n("Always allowed:")
+            Layout.fillWidth: true
+            Layout.maximumWidth: Kirigami.Units.gridUnit * 28
+            spacing: Kirigami.Units.smallSpacing
+
+            Repeater {
+                model: allowRules.projectRules
+                delegate: RowLayout {
+                    id: allowRow
+                    required property var modelData
+                    Layout.fillWidth: true
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 0
+                        QQC2.Label {
+                            Layout.fillWidth: true
+                            elide: Text.ElideMiddle
+                            text: allowRow.modelData.label
+                            font: Kirigami.Theme.fixedWidthFont
+                        }
+                        QQC2.Label {
+                            Layout.fillWidth: true
+                            elide: Text.ElideMiddle
+                            text: i18n("%1 (%2)", FileUtils.displayPath(allowRow.modelData.folder), keysColumn.agentName(allowRow.modelData.agent))
+                            font: Kirigami.Theme.smallFont
+                            opacity: 0.7
+                        }
+                    }
+                    QQC2.Button {
+                        icon.name: "edit-delete"
+                        text: i18n("Remove")
+                        onClicked: allowRules.removeProject(allowRow.modelData.folder, allowRow.modelData.agent, allowRow.modelData.key)
+                    }
+                }
+            }
+            SettingNote {
+                text: allowRules.projectRules.length === 0
+                    ? i18n("Tools or commands you allow with “in this project (every chat)” appear here, kept in %1. Chat-only rules are in the chat's menu under “Always allowed here…”.", FileUtils.displayPath(allowRules.path()))
+                    : i18n("Kept in %1. Chat-only rules are in each chat's menu under “Always allowed here…”.", FileUtils.displayPath(allowRules.path()))
             }
         }
 

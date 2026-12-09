@@ -43,6 +43,17 @@ Item {
     property int turnsDone: 0
     property var seenActivities: []
     property string lastPermKey: ""
+    property var permKeys: []
+
+    AllowRules { id: allowRules }
+
+    function findAll(item, match, out) {
+        if (!item) return out;
+        if (match(item)) out.push(item);
+        const kids = item.children || [];
+        for (let i = 0; i < kids.length; ++i) findAll(kids[i], match, out);
+        return out;
+    }
 
     function check(ok, what) { console.log("CHECK " + (ok ? "ok" : "FAIL") + " " + what); }
     function s(i) { return win.tabList[i].session; }
@@ -146,7 +157,7 @@ Item {
                       && s(0).appToolOf({title: "Run mcp_plasmallm_read_log"}) === "read_log",
                       "appToolOf reads Claude, Antigravity and title shapes");
                 s(0).turnFinished.connect(() => root.turnsDone++);
-                s(0).permissionRequested.connect((key, title) => { root.lastPermKey = key; });
+                s(0).permissionRequested.connect((key, title) => { root.lastPermKey = key; root.permKeys.push(key); });
                 s(0).activityChanged.connect(() => root.seenActivities.push([s(0).activity, s(0).activityDetail]));
                 s(0).diagnosticLog = true;
                 console.log("DIAGPATH " + s(0).diagnosticLogPath);
@@ -241,6 +252,37 @@ Item {
                 s(0).respondPermission(root.lastPermKey, "deny");
             } },
             { until: () => root.turnsDone === 13, then: () => {
+                // Switch back to default mode and test Design D: one "Always allow X ▾"
+                // menu button, side-by-side pending resolution, and removing a saved project rule.
+                s(0).setMode("default");
+            } },
+            { until: () => s(0).currentModeId === "default", then: () => {
+                root.permKeys = [];
+                s(0).sendPrompt("ask-mcp-pair mcp_other_server_run", []);
+            } },
+            { until: () => s(0).pendingPermissionCount === 2, then: () => {
+                const menuBtns = root.findAll(win.contentItem, c => c.objectName === "alwaysAllowMenuButton" && c.visible, []);
+                const separateProj = root.findAll(win.contentItem, c => typeof c.text === "string" && c.text.indexOf("in this project") >= 0 && c.visible, []);
+                check(menuBtns.length >= 1 && menuBtns[0].text === "Always allow mcp_other_server_run ▾" && separateProj.length === 0,
+                      "PermissionCard folds chat and project allow into one Always allow ▾ menu button");
+                // Answering the first waiting request with in-project resolves both side-by-side requests.
+                s(0).respondPermission(root.permKeys[0], "plasmallm-allow-in-project");
+            } },
+            { until: () => root.turnsDone === 14, then: () => {
+                const rules = allowRules.rulesForProject(s(0).projectDir, s(0).agentId);
+                check(s(0).pendingPermissionCount === 0 && s(0).chat.transcript().indexOf("Permissions: allow, allow.") >= 0
+                      && rules.length === 1 && rules[0].label === "mcp_other_server_run",
+                      "allow-in-project saves the rule and resolves waiting requests for the same tool");
+                allowRules.removeProject(s(0).projectDir, s(0).agentId, rules[0].key);
+                check(allowRules.rulesForProject(s(0).projectDir, s(0).agentId).length === 0,
+                      "removing a project rule clears it from AllowRules");
+                s(0).sendPrompt("ask-mcp mcp_other_server_run {}", []);
+            } },
+            { until: () => s(0).pendingPermissionCount === 1, then: () => {
+                check(true, "after removing the project rule, the tool asks again");
+                s(0).respondPermission(root.lastPermKey, "deny");
+            } },
+            { until: () => root.turnsDone === 15, then: () => {
                 Qt.quit();
             } },
         ];
@@ -321,7 +363,7 @@ def main():
         run("the usual tools", {})
         run("with the test window's ui_* tools and a language server", {"PLASMALLM_UI_TOOLS": "1", **LSP})
         run("Claude asking before each tool", {"MOCK_ASK_APP_TOOLS": "1", **LSP}, "asking()", 7)
-        work, text = run("Antigravity tool names", {"MOCK_ASK_APP_TOOLS": "1"}, "antigravity()", 16,
+        work, text = run("Antigravity tool names", {"MOCK_ASK_APP_TOOLS": "1"}, "antigravity()", 20,
                          agent_args="--no-http-mcp --no-system-prompt --antigravity-tools")
         check_antigravity_logs(work, text)
     except (AssertionError, subprocess.TimeoutExpired) as e:

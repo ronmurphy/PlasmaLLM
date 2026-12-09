@@ -28,6 +28,12 @@ Rectangle {
 
     readonly property string command: Utils.commandFromRawInput(rawInput)
     readonly property bool allowed: outcomeKind.startsWith("allow")
+    readonly property bool hasChatAndProjectAllow: options.some(o => o.optionId === "plasmallm-allow-in-chat")
+                                                   && options.some(o => o.optionId === "plasmallm-allow-in-project")
+    // Desktop folds "in this chat" and "in this project" into one button with a menu.
+    readonly property var shownOptions: hasChatAndProjectAllow
+                                        ? options.filter(o => o.optionId !== "plasmallm-allow-in-project")
+                                        : options
     readonly property color accent: Kirigami.Theme.neutralTextColor
     readonly property color base: Kirigami.Theme.textColor
 
@@ -103,13 +109,34 @@ Rectangle {
             visible: !card.resolved
 
             Repeater {
-                model: card.options
+                model: card.shownOptions
                 delegate: QQC2.Button {
+                    id: optionButton
                     required property var modelData
-                    text: modelData.name
+                    readonly property bool isAllowMenu: card.hasChatAndProjectAllow && modelData.optionId === "plasmallm-allow-in-chat"
+                    objectName: isAllowMenu ? "alwaysAllowMenuButton" : ""
+                    text: isAllowMenu ? i18n("%1 ▾", modelData.menuLabel || modelData.name) : modelData.name
                     icon.name: Utils.optionIcon(modelData.kind)
                     highlighted: modelData.kind === "allow_once"
-                    onClicked: card.session.respondPermission(card.requestKey, modelData.optionId)
+                    onClicked: {
+                        if (optionButton.isAllowMenu) {
+                            allowScopeMenu.popup(optionButton, 0, optionButton.height);
+                        } else {
+                            card.session.respondPermission(card.requestKey, optionButton.modelData.optionId);
+                        }
+                    }
+
+                    QQC2.Menu {
+                        id: allowScopeMenu
+                        QQC2.MenuItem {
+                            text: i18n("in this chat")
+                            onTriggered: card.session.respondPermission(card.requestKey, "plasmallm-allow-in-chat")
+                        }
+                        QQC2.MenuItem {
+                            text: i18n("in this project (every chat)")
+                            onTriggered: card.session.respondPermission(card.requestKey, "plasmallm-allow-in-project")
+                        }
+                    }
                 }
             }
         }

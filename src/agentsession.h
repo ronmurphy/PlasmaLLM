@@ -81,6 +81,8 @@ class AgentSession : public QObject
     // "KEY=VALUE" per line; '#' starts a comment.
     Q_PROPERTY(QString environment READ environment WRITE setEnvironment NOTIFY environmentChanged)
     Q_PROPERTY(QString workingDirectory READ workingDirectory WRITE setWorkingDirectory NOTIFY workingDirectoryChanged)
+    // This chat's project folder (projectFolder(workingDirectory)), empty for home or /.
+    Q_PROPERTY(QString projectDir READ currentProjectDir NOTIFY workingDirectoryChanged)
 
     Q_PROPERTY(Status status READ status NOTIFY statusChanged)
     Q_PROPERTY(QString statusMessage READ statusMessage NOTIFY statusChanged)
@@ -317,6 +319,10 @@ public:
     QString workingDirectory() const
     {
         return m_workingDirectory;
+    }
+    QString currentProjectDir() const
+    {
+        return projectFolder(m_workingDirectory);
     }
     void setWorkingDirectory(const QString &directory);
 
@@ -1502,14 +1508,17 @@ private:
 
     QSet<QString> m_staleSessions; // sessions we left; their late updates are ignored
     QHash<QString, QJsonValue> m_pendingPermissions; // requestKey -> JSON-RPC id
-    // The app's own "Always allow in this chat", for agents without one.
+    // The app's own "Always allow" options (chat / project), for agents without allow_always.
     struct ChatAllowOffer {
         QString sessionId;
+        QString project;
+        QString agent;
         QString rule; // what it covers (chatAllowRule)
+        QString label; // shown in "Always allowed here" and Settings
         QString allowOnce; // the agent's Allow, which answers it
+        bool allowProject = false;
     };
     QHash<QString, ChatAllowOffer> m_chatAllowOffers; // requestKey -> offered with it
-    QHash<QString, QSet<QString>> m_chatAllowed; // session id -> rules always allowed there, until the app quits
     int m_permissionCounter = 0;
     QHash<QString, QList<DiffInfo>> m_toolDiffs;
     QHash<QString, TerminalState> m_terminals;

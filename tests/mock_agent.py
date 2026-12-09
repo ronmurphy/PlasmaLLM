@@ -557,6 +557,39 @@ def run_prompt(msg):
         chunk(sid, "agent_message_chunk", "Edited app.min.js." if allowed else "Left app.min.js alone.")
         return finish(sid, session, "end_turn")
 
+    # "ask-mcp-pair <name>": sends two identical permission requests side by side
+    # before reading either reply, to test resolving waiting requests together.
+    if text.startswith("ask-mcp-pair "):
+        name = text.split(" ", 1)[1].strip()
+        opts = [{"optionId": "allow", "name": "Allow", "kind": "allow_once"},
+                {"optionId": "deny", "name": "Deny", "kind": "reject_once"}]
+        global next_id
+        ids = []
+        for n in (1, 2):
+            update(sid, {"sessionUpdate": "tool_call", "toolCallId": t(n), "name": name, "title": "Run " + name,
+                         "kind": "other", "status": "pending", "rawInput": {}})
+            next_id += 1
+            ids.append(next_id)
+            send({"jsonrpc": "2.0", "id": next_id, "method": "session/request_permission", "params": {
+                "sessionId": sid,
+                "toolCall": {"sessionUpdate": "tool_call", "toolCallId": t(n), "name": name,
+                             "status": "pending", "kind": "other", "title": "Run " + name, "rawInput": {}},
+                "options": opts,
+            }})
+        replies = {}
+        while len(replies) < 2:
+            incoming = read_message()
+            if "method" not in incoming and incoming.get("id") in ids:
+                replies[incoming["id"]] = incoming
+            else:
+                handle(incoming)
+        chosen = [replies[i].get("result", {}).get("outcome", {}).get("optionId", "cancelled") for i in ids]
+        for n, c in enumerate(chosen, 1):
+            update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": t(n),
+                         "status": "completed" if c.startswith("allow") else "failed"})
+        chunk(sid, "agent_message_chunk", "Permissions: " + ", ".join(chosen) + ".")
+        return finish(sid, session, "end_turn")
+
     # "ask-mcp <name> [rawInputJson]" / "ask-mcp-always <name> [rawInputJson]":
     # one MCP permission request (Allow/Deny only, or with allow_always), for testing
     # auto-mode and persistent-allow rules.

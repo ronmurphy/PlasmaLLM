@@ -268,9 +268,9 @@ def run(work, project, log):
           and not [m for m in tablet.inbox if m.get("method") == "session/request_permission"],
           "another agent's tablet approval is asked elsewhere too, by its tool's name", asked["params"]["toolCall"])
     options = asked["params"]["options"]
-    check([o["name"] for o in options] == ["Allow", "Always allow open_app in this chat", "Deny"]
-          and options[1]["kind"] == "allow_always",
-          "it has no Always allow of its own, so the app offers one for the chat", options)
+    check([o["name"] for o in options] == ["Allow", "Always allow open_app in this chat", "Always allow open_app in this project", "Deny"]
+          and options[1]["kind"] == "allow_always" and options[2]["kind"] == "allow_always",
+          "it has no Always allow of its own, so the app offers in-chat and in-project", options)
     phone.send({"jsonrpc": "2.0", "id": asked["id"], "result": {"outcome": {"outcome": "selected", "optionId": options[1]["optionId"]}}})
     reply(tablet, tablet.wait(is_mcp, what="the approved open_app"), text_result("Opened Dice."))
     check("Opened Dice." in finish(pid), "chosen, the agent hears Allow and its call goes")

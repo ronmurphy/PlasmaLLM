@@ -49,7 +49,7 @@ constexpr qint64 MaxBytesWaiting = 256 * 1024;
 
 // The companion protocol's version (docs/companion-protocol.md), sent as
 // _meta.plasmallm.protocol. It goes up whenever something is added or changed.
-constexpr int CompanionProtocolVersion = 34;
+constexpr int CompanionProtocolVersion = 35;
 // From this version a device follows a tab of its own, whichever is in front
 // here (docs/device-own-tab.md); before it, every device follows the front tab.
 constexpr int OwnTabVersion = 25;

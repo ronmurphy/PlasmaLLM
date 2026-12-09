@@ -1,6 +1,7 @@
 #include "agentsession.h"
 #include "companionapps.h"
 #include "agentkeys.h"
+#include "allowrules.h"
 #include "agenttestwindow.h"
 #include "appstatus.h"
 #include "phonehost.h"
@@ -187,31 +188,49 @@ const QString CompactedInstructionsMark =
     "prompt from Plasma LLM; the user doesn't see them)."_s;
 
 // The app's own "Always allow" for an agent whose requests have none
-// (Antigravity offers only Allow and Deny): answered as Allow, and the
-// chat's later requests for the same thing are allowed without asking.
+// (Antigravity offers only Allow and Deny): answered as Allow, and later
+// requests for the same thing are allowed without asking (saved in allow-rules.json).
 const QString AllowInChatOption = u"plasmallm-allow-in-chat"_s;
+const QString AllowInProjectOption = u"plasmallm-allow-in-project"_s;
 
 struct ChatAllowRule {
     QString key; // what it covers; empty: not offered
-    QString label;
+    QString displayLabel; // shown in "Always allowed here" and Settings
+    QString menuLabel; // desktop button label before "▾"
+    QString chatLabel;
+    QString projectLabel; // empty when "in this project" is not offered (e.g. restart_app)
 };
 
-// What "Always allow in this chat" covers: a tool by its name, a command only
-// as written. A request that names neither isn't offered it.
-ChatAllowRule chatAllowRule(const QJsonObject &toolCall, const QString &kind)
+// What "Always allow" covers: a tool by its name, a command only as written.
+// A request that names neither isn't offered it. `restart_app` is never offered
+// "in this project": it drops connected devices, so the user agrees each time.
+ChatAllowRule chatAllowRule(const QJsonObject &toolCall, const QString &kind, const QString &ownTool, bool isRestartApp)
 {
     const QString name = ToolNames::toolCallName(toolCall);
     const QString title = toolCall.value(u"title").toString().trimmed();
     if (kind == u"execute"_s) {
-        return title.isEmpty() ? ChatAllowRule{} : ChatAllowRule{u"command|"_s + name + u'|' + title, u"Always allow this command in this chat"_s};
+        return title.isEmpty()
+            ? ChatAllowRule{}
+            : ChatAllowRule{u"command|"_s + name + u'|' + title,
+                            title,
+                            u"Always allow this command"_s,
+                            u"Always allow this command in this chat"_s,
+                            u"Always allow this command in this project"_s};
     }
     if (name.isEmpty()) {
         return {};
     }
     // The app's own servers' tools by their short names (note_send, tap).
-    const auto [server, tool] = ToolNames::splitMcpToolName(name);
-    const QString shown = (server == u"plasmallm"_s || server == u"tablet"_s) ? tool : name;
-    return {u"tool|"_s + name, u"Always allow %1 in this chat"_s.arg(shown)};
+    QString shown = ownTool;
+    if (shown.isEmpty()) {
+        const auto [server, tool] = ToolNames::splitMcpToolName(name);
+        shown = (server == u"plasmallm"_s || server == u"tablet"_s) ? tool : name;
+    }
+    return {u"tool|"_s + name,
+            shown,
+            u"Always allow %1"_s.arg(shown),
+            u"Always allow %1 in this chat"_s.arg(shown),
+            isRestartApp ? QString() : u"Always allow %1 in this project"_s.arg(shown)};
 }
 
 QString prettyJson(const QJsonValue &value)
@@ -3897,24 +3916,43 @@ void AgentSession::handlePermissionRequest(const QJsonValue &id, const QJsonObje
         appendLog(u"Allowed without asking (auto mode, %1 tool): %2"_s.arg(server == u"plasmallm"_s ? u"the app's own"_s : server, title));
         return;
     }
-    const ChatAllowRule rule = agentAlways || allowOnce.isEmpty() || sessionId.isEmpty() ? ChatAllowRule{} : chatAllowRule(toolCall, kind);
-    if (!rule.key.isEmpty() && m_chatAllowed.value(sessionId).contains(rule.key)) {
+    const QString projectDir = projectFolder(m_workingDirectory);
+    const QString agentKey = m_agentId.isEmpty() ? u"claude-acp"_s : m_agentId;
+    const auto [ownServer, ownTool] = ownMcpToolOf(toolCall);
+    const bool isRestartApp = appToolOf(toolCall) == u"restart_app"_s;
+    const ChatAllowRule rule = agentAlways || allowOnce.isEmpty() || sessionId.isEmpty()
+        ? ChatAllowRule{}
+        : chatAllowRule(toolCall, kind, ownTool, isRestartApp);
+    const bool canProjectAllow = !rule.projectLabel.isEmpty() && !projectDir.isEmpty();
+    if (!rule.key.isEmpty() && AllowRules::isChatAllowed(sessionId, rule.key)) {
         m_peer->sendResult(id, QJsonObject{{u"outcome"_s, QJsonObject{{u"outcome"_s, u"selected"_s}, {u"optionId"_s, allowOnce}}}});
         appendLog(u"Allowed without asking (always allowed in this chat): %1"_s.arg(title));
         return;
     }
+    if (!rule.key.isEmpty() && canProjectAllow && AllowRules::isProjectAllowed(projectDir, agentKey, rule.key)) {
+        m_peer->sendResult(id, QJsonObject{{u"outcome"_s, QJsonObject{{u"outcome"_s, u"selected"_s}, {u"optionId"_s, allowOnce}}}});
+        appendLog(u"Allowed without asking (always allowed in this project): %1"_s.arg(title));
+        return;
+    }
     QJsonObject offered = params;
     if (!rule.key.isEmpty()) {
-        const QVariantMap option{{u"optionId"_s, AllowInChatOption}, {u"name"_s, rule.label}, {u"kind"_s, u"allow_always"_s}};
-        options.insert(allowAt + 1, option);
+        QVariantMap chatOption{{u"optionId"_s, AllowInChatOption}, {u"name"_s, rule.chatLabel}, {u"kind"_s, u"allow_always"_s}};
+        const QJsonObject chatJson = QJsonObject::fromVariantMap(chatOption);
+        chatOption.insert(u"menuLabel"_s, rule.menuLabel); // desktop menu button only
+        options.insert(allowAt + 1, chatOption);
         QJsonArray sentOptions = params.value(u"options").toArray();
-        sentOptions.insert(allowAt + 1, QJsonObject::fromVariantMap(option));
-        offered.insert(u"options"_s, sentOptions); // devices offer it too
+        sentOptions.insert(allowAt + 1, chatJson);
+        if (canProjectAllow) {
+            const QVariantMap projectOption{{u"optionId"_s, AllowInProjectOption}, {u"name"_s, rule.projectLabel}, {u"kind"_s, u"allow_always"_s}};
+            options.insert(allowAt + 2, projectOption);
+            sentOptions.insert(allowAt + 2, QJsonObject::fromVariantMap(projectOption));
+        }
+        offered.insert(u"options"_s, sentOptions); // devices offer plain options
     }
 
     const QString key = QString::number(++m_permissionCounter);
     if (!rule.key.isEmpty()) {
-        m_chatAllowOffers.insert(key, ChatAllowOffer{sessionId, rule.key, allowOnce});
+        m_chatAllowOffers.insert(key, ChatAllowOffer{sessionId, projectDir, agentKey, rule.key, rule.displayLabel, allowOnce, canProjectAllow});
     }
     m_pendingPermissions.insert(key, id);
     m_permissionParams.insert(key, offered);
@@ -3948,11 +3986,20 @@ void AgentSession::respondPermission(const QString &requestKey, const QString &o
     if (optionId == AllowInChatOption && !offer.rule.isEmpty()) {
         // The agent hears Allow; the app remembers the rest.
         answer = offer.allowOnce;
-        m_chatAllowed[offer.sessionId].insert(offer.rule);
+        AllowRules::addChatRule(offer.sessionId, offer.rule, offer.label);
         appendLog(u"Always allowed in this chat: %1"_s.arg(m_chat->toolTitle(m_permissionParams.value(requestKey).value(u"toolCall").toObject().value(u"toolCallId").toString())));
         // Requests for the same thing already waiting (calls side by side).
         for (auto other = m_chatAllowOffers.cbegin(); other != m_chatAllowOffers.cend(); ++other) {
             if (other->sessionId == offer.sessionId && other->rule == offer.rule) {
+                alsoAllowed << other.key();
+            }
+        }
+    } else if (optionId == AllowInProjectOption && !offer.rule.isEmpty() && offer.allowProject && !offer.project.isEmpty()) {
+        answer = offer.allowOnce;
+        AllowRules::addProjectRule(offer.project, offer.agent, offer.rule, offer.label);
+        appendLog(u"Always allowed in this project: %1"_s.arg(m_chat->toolTitle(m_permissionParams.value(requestKey).value(u"toolCall").toObject().value(u"toolCallId").toString())));
+        for (auto other = m_chatAllowOffers.cbegin(); other != m_chatAllowOffers.cend(); ++other) {
+            if (other->project == offer.project && other->agent == offer.agent && other->rule == offer.rule) {
                 alsoAllowed << other.key();
             }
         }
@@ -3963,7 +4010,7 @@ void AgentSession::respondPermission(const QString &requestKey, const QString &o
     Q_EMIT pendingPermissionCountChanged();
     Q_EMIT permissionSettled(requestKey);
     for (const QString &other : std::as_const(alsoAllowed)) {
-        respondPermission(other, AllowInChatOption);
+        respondPermission(other, optionId);
     }
 }
 

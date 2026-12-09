@@ -30,6 +30,13 @@ RowLayout {
 
     readonly property bool roomy: width > Kirigami.Units.gridUnit * 30
 
+    AllowRules {
+        id: allowRules
+        property int revision: 0
+        readonly property AgentSession session: header.session
+        onChanged: revision++
+    }
+
     // "Plan 12% · week 15%", as claude.ai's usage page has it.
     function planText(plan) {
         const parts = [];
@@ -376,6 +383,11 @@ RowLayout {
                 onTriggered: header.session.diagnosticLog = !header.session.diagnosticLog
             }
             QQC2.MenuItem {
+                text: i18n("Always allowed here…")
+                icon.name: "security-high"
+                onTriggered: allowedDialog.open()
+            }
+            QQC2.MenuItem {
                 visible: header.restartHere
                 height: visible ? implicitHeight : 0 // a menu keeps room for hidden items
                 enabled: visible && !header.chatTabs.restarting()
@@ -396,6 +408,92 @@ RowLayout {
                 text: i18n("Configure…")
                 icon.name: "configure"
                 onTriggered: header.configureRequested()
+            }
+        }
+    }
+
+    Kirigami.Dialog {
+        id: allowedDialog
+        title: i18n("Always allowed here")
+        standardButtons: Kirigami.Dialog.Close
+        preferredWidth: Kirigami.Units.gridUnit * 24
+        padding: Kirigami.Units.largeSpacing
+
+        readonly property var chatRules: {
+            void allowRules.revision;
+            return allowRules.rulesForChat(allowRules.session.sessionId);
+        }
+        readonly property var projectRules: {
+            void allowRules.revision;
+            return allowRules.rulesForProject(allowRules.session.projectDir, allowRules.session.agentId);
+        }
+
+        ColumnLayout {
+            spacing: Kirigami.Units.smallSpacing
+
+            QQC2.Label {
+                visible: allowedDialog.chatRules.length === 0 && allowedDialog.projectRules.length === 0
+                text: i18n("Nothing is always allowed here yet.")
+                opacity: 0.7
+                wrapMode: Text.Wrap
+                Layout.fillWidth: true
+            }
+
+            QQC2.Label {
+                visible: allowedDialog.chatRules.length > 0
+                text: i18n("In this chat")
+                font.weight: Font.DemiBold
+                Layout.fillWidth: true
+            }
+
+            Repeater {
+                model: allowedDialog.chatRules
+                delegate: RowLayout {
+                    id: chatRuleRow
+                    required property var modelData
+                    Layout.fillWidth: true
+                    spacing: Kirigami.Units.smallSpacing
+                    QQC2.Label {
+                        Layout.fillWidth: true
+                        text: chatRuleRow.modelData.label
+                        font: Kirigami.Theme.fixedWidthFont
+                        elide: Text.ElideMiddle
+                    }
+                    QQC2.Button {
+                        icon.name: "edit-delete"
+                        text: i18n("Remove")
+                        onClicked: allowRules.removeChat(allowRules.session.sessionId, chatRuleRow.modelData.key)
+                    }
+                }
+            }
+
+            QQC2.Label {
+                visible: allowedDialog.projectRules.length > 0
+                text: i18n("In this project (%1)", allowRules.session.agentName || allowRules.session.agentId)
+                font.weight: Font.DemiBold
+                Layout.fillWidth: true
+                Layout.topMargin: allowedDialog.chatRules.length > 0 ? Kirigami.Units.smallSpacing : 0
+            }
+
+            Repeater {
+                model: allowedDialog.projectRules
+                delegate: RowLayout {
+                    id: projectRuleRow
+                    required property var modelData
+                    Layout.fillWidth: true
+                    spacing: Kirigami.Units.smallSpacing
+                    QQC2.Label {
+                        Layout.fillWidth: true
+                        text: projectRuleRow.modelData.label
+                        font: Kirigami.Theme.fixedWidthFont
+                        elide: Text.ElideMiddle
+                    }
+                    QQC2.Button {
+                        icon.name: "edit-delete"
+                        text: i18n("Remove")
+                        onClicked: allowRules.removeProject(allowRules.session.projectDir, allowRules.session.agentId, projectRuleRow.modelData.key)
+                    }
+                }
             }
         }
     }

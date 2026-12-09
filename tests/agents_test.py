@@ -122,7 +122,7 @@ def first_run(stage, alpha, beta, log):
     wait_for_log(log, "phone access: Listening on laptop:%d" % PORT)
     phone = Phone(OWN_PHONE, "phone")
     meta = phone.request("initialize", init_params())["_meta"]["plasmallm"]
-    check(meta["protocol"] == 34, "PlasmaLLM speaks companion protocol 34", meta["protocol"])
+    check(meta["protocol"] == 35, "PlasmaLLM speaks companion protocol 35", meta["protocol"])
     first = meta["tabs"][0]
     check(len(meta["tabs"]) == 1 and first["agentId"] == "claude-acp" and len(first["tabId"]) > 0,
           "each tab says its agent (Claude's tab: claude-acp) and has a tab id", meta["tabs"])
@@ -258,7 +258,7 @@ def first_run(stage, alpha, beta, log):
     print("Download-only agents, once their own programs are installed")
     installed = os.path.join(stage, ".local", "bin")  # the app looks there itself, as a desktop launcher's PATH often lacks it
     os.makedirs(installed, exist_ok=True)
-    for program, name, extra in (("agy", "fake-agy", "--list-all-cwds"), ("fake-agent", "fake-agent", "")):
+    for program, name, extra in (("agy", "fake-agy", "--list-all-cwds --antigravity-tools"), ("fake-agent", "fake-agent", "")):
         path = os.path.join(installed, program)
         with open(path, "w") as f:
             f.write(f'#!/bin/sh\necho "$@" > "{stage}/{program}-args"\nexec {MOCK} --agent-name {name} {extra}\n')
@@ -266,6 +266,7 @@ def first_run(stage, alpha, beta, log):
     agents = {a["id"]: a for a in phone.request("_plasmallm/agents", {})["agents"]}
     check(agents["antigravity-acp"]["ready"] and "why" not in agents["antigravity-acp"]
           and agents["other-binary"]["ready"], "they're ready, without a restart", (agents["antigravity-acp"], agents["other-binary"]))
+    agy_chat = ""
     for agent_id, program, args in (("antigravity-acp", "agy", "acp"), ("other-binary", "fake-agent", "acp --quiet")):
         phone.inbox.clear()
         opened = phone.request("session/new", {"cwd": beta, "mcpServers": [], "_meta": {"plasmallm": {"agent": agent_id}}}, timeout=30)
@@ -276,20 +277,62 @@ def first_run(stage, alpha, beta, log):
               f"{agent_id} runs as “{program} {args}”" + (" (Antigravity's CLI, not its download)" if program == "agy" else ""),
               (tab["agentId"], ran))
         if agent_id == "antigravity-acp":
+            agy_chat = opened["sessionId"]
             # Antigravity's session/list returns chats from every folder; both
             # the phone's session/list and the desktop History keep only beta's.
-            phone.request("session/prompt", {"sessionId": opened["sessionId"], "prompt": [{"type": "text", "text": "busy 0.1"}]})
+            phone.request("session/prompt", {"sessionId": agy_chat, "prompt": [{"type": "text", "text": "busy 0.1"}]})
             listed = phone.request("session/list", {"cwd": beta})["sessions"]
             listed_ids = [s["sessionId"] for s in listed]
-            check(opened["sessionId"] in listed_ids and claude_chat not in listed_ids
+            check(agy_chat in listed_ids and claude_chat not in listed_ids
                   and all(s.get("cwd") == beta for s in listed),
                   "session/list for devices filters out other folders' chats when an agent ignores cwd", listed)
             time.sleep(0.5)  # let refreshSessions finish and log PREVIEW sessions
             sessions_lines = [line for line in open(log, errors="replace") if "PREVIEW sessions:" in line]
             desktop = json.loads(sessions_lines[-1].split("PREVIEW sessions:", 1)[1].strip()) if sessions_lines else []
             desktop_ids = [s["sessionId"] for s in desktop]
-            check(opened["sessionId"] in desktop_ids and claude_chat not in desktop_ids,
+            check(agy_chat in desktop_ids and claude_chat not in desktop_ids,
                   "desktop History filters out other folders' chats too", desktop)
+
+            # Companion protocol 35: devices see both "in this chat" and "in this project"
+            # as plain options when the agent has no allow_always (except restart_app).
+            def ask_and_answer(session_id, text, choose_option):
+                phone.inbox.clear()
+                req = phone.send_request("session/prompt", {"sessionId": session_id, "prompt": [{"type": "text", "text": text}]})
+                perm = phone.wait(lambda m: m.get("method") == "session/request_permission", what=f"permission for {text}")
+                phone.send({"jsonrpc": "2.0", "id": perm["id"],
+                            "result": {"outcome": {"outcome": "selected", "optionId": choose_option}}})
+                phone.answer(req, "session/prompt")
+                return perm["params"]["options"], phone.texts("agent_message_chunk")
+
+            opts, reply_text = ask_and_answer(agy_chat, 'ask-mcp mcp_plasmallm_note_send {"to": "all", "text": "hi"}',
+                                              "plasmallm-allow-in-chat")
+            opt_ids = [o["optionId"] for o in opts]
+            check("plasmallm-allow-in-chat" in opt_ids and "plasmallm-allow-in-project" in opt_ids
+                  and all(o["kind"] == "allow_always" for o in opts if o["optionId"].startswith("plasmallm-allow-"))
+                  and "Permission: allow." in reply_text,
+                  "device sees both allow-in-chat and allow-in-project options and answering chat rule allows it",
+                  (opts, reply_text))
+            phone.inbox.clear()
+            phone.request("session/prompt", {"sessionId": agy_chat,
+                                           "prompt": [{"type": "text", "text": 'ask-mcp mcp_plasmallm_note_send {"to": "all", "text": "hi"}'}]})
+            check(not any(m.get("method") == "session/request_permission" for m in phone.inbox)
+                  and "Permission: allow." in phone.texts("agent_message_chunk"),
+                  "saved chat rule auto-allows the next call without asking the device")
+
+            restart_opts, _ = ask_and_answer(agy_chat, "ask-mcp mcp_plasmallm_restart_app {}", "deny")
+            restart_ids = [o["optionId"] for o in restart_opts]
+            check("plasmallm-allow-in-chat" in restart_ids and "plasmallm-allow-in-project" not in restart_ids,
+                  "restart_app is never offered in-project", restart_opts)
+
+            proj_opts, proj_reply = ask_and_answer(agy_chat, "ask-mcp mcp_other_server_run {}", "plasmallm-allow-in-project")
+            check(any(o["optionId"] == "plasmallm-allow-in-project" and o["name"] == "Always allow mcp_other_server_run in this project"
+                      for o in proj_opts) and "Permission: allow." in proj_reply,
+                  "allow-in-project option carries its plain name and allows the call", (proj_opts, proj_reply))
+            with open(os.path.join(stage, "data", "plasmallm", "allow-rules.json")) as f:
+                saved_rules = json.load(f)
+            check(agy_chat in saved_rules.get("chats", {})
+                  and any(p.get("folder") == beta and p.get("agent") == "antigravity-acp" for p in saved_rules.get("projects", [])),
+                  "chat and project allow rules are written to allow-rules.json", saved_rules)
         phone.request("_plasmallm/close_tab", {"tabId": tab["tabId"]})
         latest_state(phone, lambda s: len(s["tabs"]) == 2, "two tabs again")
 
@@ -328,10 +371,10 @@ def first_run(stage, alpha, beta, log):
     saved_chat = reopened["sessionId"]
     phone.request("session/prompt", {"sessionId": saved_chat, "prompt": [{"type": "text", "text": "busy 1"}]})
     phone.close()
-    return saved_chat
+    return saved_chat, agy_chat
 
 
-def second_run(stage, beta, saved_chat, log):
+def second_run(stage, beta, saved_chat, agy_chat, log):
     wait_for_log(log, "phone access: Listening on laptop:%d" % PORT)
     phone = Phone(OWN_PHONE, "phone again")
     meta = phone.request("initialize", init_params())["_meta"]["plasmallm"]
@@ -358,6 +401,33 @@ def second_run(stage, beta, saved_chat, log):
     check(found is not None, "a screenshot of the window, for a look")
     if found:
         shutil.copy(found.group(1), os.path.join(SHOTS, "agent-tabs.png"))
+
+    # Saved allow rules survive a restart: the project rule applies to a brand new
+    # Antigravity chat in beta, while the chat rule applies only to the reopened agy_chat.
+    phone.inbox.clear()
+    fresh_agy = phone.request("session/new", {"cwd": beta, "mcpServers": [], "_meta": {"plasmallm": {"agent": "antigravity-acp"}}}, timeout=30)
+    fresh_sid = fresh_agy["sessionId"]
+    fresh_tab = next(t for t in latest_state(phone, lambda s: s["sessionId"] == fresh_sid, "new agy tab in front")["tabs"] if t["front"])
+    phone.inbox.clear()
+    phone.request("session/prompt", {"sessionId": fresh_sid, "prompt": [{"type": "text", "text": "ask-mcp mcp_other_server_run {}"}]})
+    check(not any(m.get("method") == "session/request_permission" for m in phone.inbox)
+          and "Permission: allow." in phone.texts("agent_message_chunk"),
+          "after a restart, project rule auto-allows a new chat of the same agent in that project")
+    phone.inbox.clear()
+    req = phone.send_request("session/prompt", {"sessionId": fresh_sid,
+                                                "prompt": [{"type": "text", "text": 'ask-mcp mcp_plasmallm_note_send {"to": "all", "text": "hi"}'}]})
+    perm = phone.wait(lambda m: m.get("method") == "session/request_permission", what="chat rule does not apply to another chat")
+    phone.send({"jsonrpc": "2.0", "id": perm["id"], "result": {"outcome": {"outcome": "selected", "optionId": "deny"}}})
+    phone.answer(req, "session/prompt")
+    check(True, "chat rule does not leak to another chat in the same project")
+    phone.request("session/load", {"sessionId": agy_chat, "cwd": beta, "mcpServers": []})
+    phone.inbox.clear()
+    phone.request("session/prompt", {"sessionId": agy_chat,
+                                   "prompt": [{"type": "text", "text": 'ask-mcp mcp_plasmallm_note_send {"to": "all", "text": "hi"}'}]})
+    check(not any(m.get("method") == "session/request_permission" for m in phone.inbox)
+          and "Permission: allow." in phone.texts("agent_message_chunk"),
+          "after a restart, chat rule still auto-allows the reopened chat")
+    phone.request("_plasmallm/close_tab", {"tabId": fresh_tab["tabId"]})
     phone.close()
 
 
@@ -383,7 +453,7 @@ def main():
     failed = None
     app, log = start_app(stage, "first.log", cwd=alpha)
     try:
-        saved_chat = first_run(stage, alpha, beta, log)
+        saved_chat, agy_chat = first_run(stage, alpha, beta, log)
         time.sleep(1)  # the window saves its tabs
     except Exception as e:
         failed = e
@@ -395,7 +465,7 @@ def main():
         print("After a restart")
         app, log = start_app(stage, "second.log")
         try:
-            second_run(stage, beta, saved_chat, log)
+            second_run(stage, beta, saved_chat, agy_chat, log)
         except Exception as e:
             failed = e
         finally:
