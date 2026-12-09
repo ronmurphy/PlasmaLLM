@@ -19,9 +19,18 @@ Observed from a live `agy acp` session (`Antigravity ACP Server` 1.5.25, `protoc
 
 - `session/new` returns `sessionId`, `models.availableModels`, `modes`, and `configOptions`.
 - `configOptions` exposes three `select` controls:
-  - `id: "model"` (`category: "model"`)
+  - `id: "model"` (`category: "model"`), with values:
+    - `gemini-4-neon` ("Gemini 4 Neon")
+    - `gemini-4-carbon` ("Gemini 4 Carbon")
+    - `gemini-4-hydrogen` ("Gemini 4 Hydrogen")
+    - `gemini-pro-orchestrator-neon` ("Orchestrator (Neon)")
+    - `gemini-pro-orchestrator` ("Orchestrator (Carbon)")
+    - `gemini-pro-orchestrator-argon` ("Orchestrator (Argon)")
+    - `claude-opus-5-5` ("Claude Opus 5.5")
+    - `claude-sonnet-5-5` ("Claude Sonnet 5.5")
   - `id: "thought_level"` (`category: "thought_level"`, values `low`, `medium`, `high`, `xhigh`)
   - `id: "mode"` (`category: "mode"`, values `default`, `accept-edits`, `auto`, `plan`)
+- `models.availableModels` (in `session/new` / `session/load`) lists effort-suffixed IDs such as `gemini-4-neon-high` and `claude-opus-5-5-medium`, whereas `configOptions` splits base model and thinking level.
 - `session/set_config_option` works and emits `current_mode_update`, `config_option_update`, and `available_commands_update`.
 
 ## Tool calls (`tool_call` and `tool_call_update`)
@@ -35,11 +44,16 @@ Tool updates carry a top-level `name` and no `_meta.claudeCode`:
 - **Plan / progress:** Antigravity does not emit `sessionUpdate: "plan"`. Instead it calls `name: "update_steps"` with `rawInput.steps` as an array of `{"title": "...", "status": "pending" | "in_progress" | "done" | "skipped" | "failed"}`.
 - **Permissions (`session/request_permission`):** Every MCP call escalates in Auto mode with `_meta.antigravity.autoReview` (`decision: "escalated"`, `trigger.type: "default_fallback"`) and only two options: `allow` (`allow_once`) and `deny` (`reject_once`). Plasma LLM's `appToolOf()` already auto-approves its `read` and `seen` tools, and adds "Always allow … in this chat" for tools without `allow_always`.
 
-## Usage and turn results
+## Usage, quotas and turn results
 
-- Emits `sessionUpdate: "usage_update"` with `used` and `size` (e.g. `1048576`), so the header context bar and `context_check` work already.
-- Does not report `cost` in `usage_update`, and does not report plan/rate-limit percentages (`_claude/rateLimit`).
-- The `session/prompt` result includes a standard ACP `usage` object: `inputTokens`, `outputTokens`, `cachedReadTokens`, `cachedWriteTokens`, `thoughtTokens`, `totalTokens`. `TokenLog` already records the first four.
+- **`usage_update`:** Contains only `{"sessionUpdate": "usage_update", "used": N, "size": 1048576}` — **no `_meta`, no `cost`, and no plan/quota/rate-limit/reset fields.** The header context bar and `context_check` work from `used` and `size`.
+- **`session/prompt` result:** Contains only `stopReason` and a single aggregate `usage` object: `inputTokens`, `outputTokens`, `cachedReadTokens`, `cachedWriteTokens`, `thoughtTokens`, `totalTokens`. **No `_meta`, no `cost`, and no per-model breakdown.** `TokenLog` records the first four; `thoughtTokens` is reported separately from `outputTokens` and is not currently logged.
+- **`initialize` `_meta.antigravity.tier`:** Holds the boolean capability flag `true` (`_meta.antigravity: { tier: true, systemPrompt: { append: true }, autoReview: true }`), not a tier name, quota percentage, credits balance, or reset time. No plan/tier/quota/credits/limit/reset fields appeared anywhere in live ACP traffic (`initialize`, `session/load`, `usage_update`, or `session/prompt` results).
+- **Commands & CLI (checked via `available_commands_update` and `agy help` on CLI `1.4.8` / ACP `1.5.25`):**
+  - `available_commands_update` has **no** `/usage`, `/quota`, `/status`, or `/cost` command.
+  - `agy help` lists `agent`, `agents`, `changelog`, `help`, `install`, `mcp`, `mic-serve`, `models`, `plugin`, `plugins`, `remote-control`, `update` — **no `usage` subcommand** (`agy help usage` returns `Error: unknown subcommand: usage`).
+  - No public ACP spec documents a quota/tier extension RPC behind `_meta.antigravity.tier: true`. Unlike Claude's `_meta["_claude/rateLimit"].unifiedWindows`, `agy acp` does not currently push 5-hour/weekly plan usage or reset times over ACP.
+- **Cost estimation:** Each turn's token counts (`inputTokens`, `outputTokens`, `cachedReadTokens`, `cachedWriteTokens`, `thoughtTokens`) and active model (`configOptions` `id: "model"`) are known, so an approximate API-equivalent cost could be computed from a pricing table if desired — though Google AI consumer tiers (Free / Pro / Ultra) meter work against 5-hour and weekly quota pools rather than API dollars.
 
 ## Commands and compaction
 
