@@ -596,6 +596,11 @@ AgentSession::AgentSession(QObject *parent)
     connect(this, &AgentSession::turnFinished, this, [this](const QString &stopReason) {
         if (std::exchange(m_compacting, false)) {
             m_compactDue = m_journalCheckDue = false;
+            if (stopReason == u"end_turn"_s) {
+                // Drop any pre-compaction warning/journal ask so it cannot fire
+                // on the next turn before a deferred usage_update arrives.
+                m_contextWarningDue = m_journalDue = false;
+            }
             m_journalBackDue = true; // its last journal entry goes with the next message
             // The agent's `then` once it's done; not when the user stopped it.
             m_compactThenDue = !m_compactThen.isEmpty() && stopReason == u"end_turn"_s;
@@ -2761,6 +2766,7 @@ void AgentSession::dispatchPrompt(const QJsonArray &blocks, bool byApp, bool qui
             // until a real context drop is seen.
             const bool wasCompactCommand = std::exchange(m_compactCommand, false);
             if (wasCompactCommand && !m_compactCardSeen && stopReason == u"end_turn"_s) {
+                m_contextWarningDue = m_journalDue = false;
                 m_journalBackDue = true;
                 if (!m_supportsSystemPrompt) {
                     m_instructionsBackDue = true;

@@ -438,7 +438,27 @@ def plain_usage_deferred_run(stage, eta, log):
     wait_for_log(log, "phone access: Listening on laptop:%d" % PORT)
     phone = Phone(OWN_PHONE, "phone, deferred non-Claude /compact")
     sid = phone.request("initialize", init_params())["_meta"]["plasmallm"]["sessionId"]
+    # Full Antigravity compaction chain: 1M window using the 250k setting,
+    # 80% warning asking for journal_write, /compact without a hint, deferred
+    # drop on the next turn, and immediate hand-back of instructions + 3 journal entries.
+    prompt(phone, sid, 'tool journal_write {"text": "Entry 1: initial setup."}')
+    prompt(phone, sid, 'tool journal_write {"text": "Entry 2: tool names fixed."}')
+    prompt(phone, sid, 'tool journal_write {"text": "Entry 3: session list filter."}')
     before = len(compacts(stage))
+    prompt(phone, sid, "context 210000")
+    check("compaction point: 250000 app" in last_log(log, "compaction point:"),
+          "Antigravity 1M window uses the app's 250k setting", last_log(log, "compaction point:"))
+    check(compacts(stage)[before:] == [], "at 84% of 250k: not compacted yet", compacts(stage)[before:])
+    # Next turn gets the 80% warning asking for journal_write (no steering),
+    # writes the 4th entry (clearing the journal reminder), then crosses 250k.
+    prompt(phone, sid, 'tool journal_write {"text": "Entry 4: saved at the 80% warning."}')
+    with open(os.path.join(stage, "store.json")) as f:
+        updates = json.load(f)["sessions"].get(sid, {}).get("updates", [])
+    warned = [u["content"]["text"] for u in updates
+              if u.get("sessionUpdate") == "user_message_chunk"
+              and "This chat's context is at about 210k" in u["content"].get("text", "")]
+    check(len(warned) == 1 and "with journal_write" in warned[0] and "250k" in warned[0],
+          "at 80% of 250k, non-steering agent gets the journal_write warning on the next turn", warned)
     # /compact reports summarization usage (> before); drop arrives on the next turn's first usage_update.
     prompt(phone, sid, "context 300000")
     sent = compacts(stage)[before:]
@@ -448,11 +468,13 @@ def plain_usage_deferred_run(stage, eta, log):
     day = os.path.join(stage, "data", "plasmallm", "tokens", datetime.date.today().isoformat() + ".jsonl")
     comp_before = [json.loads(line) for line in open(day) if json.loads(line).get("chat") == sid and "compaction" in json.loads(line)]
     check(len(comp_before) == 0, "no compaction logged before the drop arrives", comp_before)
-    # Very next turn carries the repeated instructions immediately (not a turn late)
-    # and brings the dropped usage_update (15k): now compaction is recorded and noticed.
+    # Very next turn carries the repeated instructions and the last 3 journal entries
+    # immediately (not a turn late) and brings the dropped usage_update (15k).
     prompt(phone, sid, "say After deferred compact")
     check("Compacted the chat: 300k → 15k tokens" in transcript(log),
           "deferred drop shows compaction notice with original before-tokens", transcript(log)[-600:])
+    check("Gave the agent back its last 3 journal entries" in transcript(log),
+          "chat notes the last 3 journal entries went back after compaction", transcript(log)[-600:])
     comp_after = [json.loads(line) for line in open(day) if json.loads(line).get("chat") == sid and "compaction" in json.loads(line)]
     check(len(comp_after) == 1 and comp_after[0]["compaction"].get("by") == "app"
           and comp_after[0]["compaction"].get("before") == 300000 and comp_after[0]["compaction"].get("after") == 15000,
@@ -462,17 +484,38 @@ def plain_usage_deferred_run(stage, eta, log):
     reminders = [u["content"]["text"] for u in updates
                  if u.get("sessionUpdate") == "user_message_chunk"
                  and "You are running inside Plasma LLM" in u["content"].get("text", "")]
-    check(len(reminders) == 2 and "repeated after the compaction" in reminders[1],
-          "very next prompt after /compact carries repeated instructions immediately", [r[:120] for r in reminders])
-    # A second turn after the deferred drop does not re-send instructions again.
+    check(len(reminders) == 2 and "repeated after the compaction" in reminders[1]
+          and "Tools of Plasma LLM, the desktop app the user is chatting with you in." in reminders[1],
+          "very next prompt after /compact carries repeated instructions and tool guide immediately", [r[:120] for r in reminders])
+    journal_backs = [u["content"]["text"] for u in updates
+                     if u.get("sessionUpdate") == "user_message_chunk"
+                     and "your last entries in this project's journal" in u["content"].get("text", "")]
+    check(len(journal_backs) == 1
+          and 0 <= journal_backs[0].find("Entry 2") < journal_backs[0].find("Entry 3") < journal_backs[0].find("Entry 4")
+          and "Entry 1" not in journal_backs[0],
+          "very next prompt after /compact hands back the newest 3 journal entries oldest first", journal_backs)
+    # A second turn after the deferred drop does not re-send instructions or journal again.
     prompt(phone, sid, "say Second turn after deferred compact")
     with open(os.path.join(stage, "store.json")) as f:
         updates = json.load(f)["sessions"].get(sid, {}).get("updates", [])
     reminders = [u["content"]["text"] for u in updates
                  if u.get("sessionUpdate") == "user_message_chunk"
                  and "You are running inside Plasma LLM" in u["content"].get("text", "")]
-    check(len(reminders) == 2,
-          "deferred drop does not re-send instructions a second time", [r[:120] for r in reminders])
+    journal_backs = [u["content"]["text"] for u in updates
+                     if u.get("sessionUpdate") == "user_message_chunk"
+                     and "your last entries in this project's journal" in u["content"].get("text", "")]
+    check(len(reminders) == 2 and len(journal_backs) == 1,
+          "deferred drop does not re-send instructions or journal a second time", (len(reminders), len(journal_backs)))
+    # Jumping straight past 250k without an earlier warning must not fire a stale
+    # pre-compaction warning on the first turn after /compact before the deferred drop.
+    prompt(phone, sid, "context 300000")
+    prompt(phone, sid, "say After jump compact")
+    with open(os.path.join(stage, "store.json")) as f:
+        updates = json.load(f)["sessions"].get(sid, {}).get("updates", [])
+    stale = [u["content"]["text"] for u in updates
+             if u.get("sessionUpdate") == "user_message_chunk"
+             and "This chat's context is at about 30" in u["content"].get("text", "")]
+    check(len(stale) == 0, "no stale pre-compaction usage warning fires after a deferred-drop /compact", stale)
     phone.close()
 
 
@@ -623,7 +666,8 @@ def main():
                 ("plain", "gamma", "plain", "", "", lambda log: plain_run(stage, folders["gamma"], log)),
                 ("plain-usage", "zeta", "plain-usage", "tellLastChat=false\n", "--no-system-prompt --antigravity-tools",
                  lambda log: plain_usage_run(stage, folders["zeta"], log)),
-                ("plain-usage-deferred", "eta", "plain-usage-deferred", "tellLastChat=false\n", "--no-system-prompt --antigravity-tools",
+                ("plain-usage-deferred", "eta", "plain-usage-deferred", "tellLastChat=false\n",
+                 "--no-http-mcp --no-system-prompt --no-steering --antigravity-tools",
                  lambda log: plain_usage_deferred_run(stage, folders["eta"], log)),
                 ("plain-usage-nodrop", "theta", "plain-usage-nodrop", "tellLastChat=false\n", "--no-system-prompt --antigravity-tools",
                  lambda log: plain_usage_nodrop_run(stage, folders["theta"], log)),

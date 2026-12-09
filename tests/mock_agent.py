@@ -591,9 +591,13 @@ def run_prompt(msg):
     if text.startswith("context "):
         used = int(text.split()[1])
         session["used"] = used
-        update(sid, claude_usage(used))
-        chunk(sid, "agent_message_chunk", f"The context is at {used} tokens.")
-        update(sid, claude_usage(used, cost=1.25, plan=False), record=False)
+        if ANTIGRAVITY_TOOLS:
+            update(sid, {"sessionUpdate": "usage_update", "used": used, "size": 1048576})
+            chunk(sid, "agent_message_chunk", f"The context is at {used} tokens.")
+        else:
+            update(sid, claude_usage(used))
+            chunk(sid, "agent_message_chunk", f"The context is at {used} tokens.")
+            update(sid, claude_usage(used, cost=1.25, plan=False), record=False)
         return finish(sid, session, "end_turn")
     # "tokens READ COMMAND PICTURES COST [THOUGHT]" (TASKLIST item 65): a turn as
     # Claude's adapter reports it, for the app's token log: a Read whose
@@ -1274,7 +1278,7 @@ def call_client_tool(sid, tool_id, name, args, server_name=None, style="claude",
 # (_session/steering, as claude-agent-acp does) and Stop. A folder named in
 # MOCK_NO_STEERING (os.pathsep between) gets an agent that can't take them.
 busy_turns = {}  # session id -> {"cancel": threading.Event()}
-STEERING = os.getcwd() not in [p for p in os.environ.get("MOCK_NO_STEERING", "").split(os.pathsep) if p]
+STEERING = "--no-steering" not in sys.argv and os.getcwd() not in [p for p in os.environ.get("MOCK_NO_STEERING", "").split(os.pathsep) if p]
 
 
 def busy_turn(msg, seconds, context=None):
