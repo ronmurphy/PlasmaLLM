@@ -48,12 +48,43 @@ Tool updates carry a top-level `name` and no `_meta.claudeCode`:
 
 - **`usage_update`:** Contains only `{"sessionUpdate": "usage_update", "used": N, "size": 1048576}` — **no `_meta`, no `cost`, and no plan/quota/rate-limit/reset fields.** The header context bar and `context_check` work from `used` and `size`.
 - **`session/prompt` result:** Contains only `stopReason` and a single aggregate `usage` object: `inputTokens`, `outputTokens`, `cachedReadTokens`, `cachedWriteTokens`, `thoughtTokens`, `totalTokens`. **No `_meta`, no `cost`, and no per-model breakdown.** `TokenLog` records `input`, `output`, `cacheRead`, `cacheWrite`, and `thought` (keeping `thoughtTokens` separate from `output`).
-- **`initialize` `_meta.antigravity.tier`:** Holds the boolean capability flag `true` (`_meta.antigravity: { tier: true, systemPrompt: { append: true }, autoReview: true }`), not a tier name, quota percentage, credits balance, or reset time. No plan/tier/quota/credits/limit/reset fields appeared anywhere in live ACP traffic (`initialize`, `session/load`, `usage_update`, or `session/prompt` results).
-- **Commands & CLI (checked via `available_commands_update` and `agy help` on CLI `1.4.8` / ACP `1.5.25`):**
+  - **Token math observed live (2026-12-08):** across turns, `inputTokens + outputTokens + cachedReadTokens == totalTokens` exactly (with `cachedWriteTokens == 0`), for example `434559 + 91276 + 34384296 = 34910131` (`thoughtTokens: 40650`) and `3142 + 4298 + 342982 = 350422` (`thoughtTokens: 44`). Thus `inputTokens` is **uncached** input only (it does not include `cachedReadTokens`), and `thoughtTokens` is not added on top of `outputTokens` in `totalTokens`. Summing `input + output + cacheRead + cacheWrite` matches `totalTokens` without double-counting cache or thinking tokens.
+- **`initialize` `_meta.antigravity.tier` and ACP extension methods:**
+  - `agentCapabilities._meta.antigravity.tier` is the boolean capability flag `true` (`_meta.antigravity: { tier: true, systemPrompt: { append: true }, autoReview: true }`). In the `agy` binary (`cli/acp/auth`), `TierInfo.Meta` / `(*Server).tierMeta` attaches account tier metadata (`tierId` / `tierDisplayName`) during authentication, not 5-hour/weekly quota percentages or reset times.
+  - Inspecting all JSON-RPC handlers on `cli/acp/server.(*Server)` in `agy` 1.4.8 shows **no** custom `_antigravity/*` ACP extension method for quota or usage — only the standard ACP methods (`initialize`, `authenticate`, `logout`, `$/cancel_request`, `session/{new,load,list,prompt,cancel,close,fork,set_mode,set_model,set_config_option}`). Although the underlying language server inside `agy` has `RetrieveUserQuotaSummary`, `agy acp` does not expose it over ACP.
+- **On-disk quota cache:** None found under `~/.gemini` (and `~/.antigravity` does not exist when only `agy` CLI is installed). `cli/store/quota_manager.go` caches quota in memory rather than writing a quota file to disk.
+- **Commands & CLI (checked on `agy` CLI `1.4.8` / ACP `1.5.25`):**
   - `available_commands_update` has **no** `/usage`, `/quota`, `/status`, or `/cost` command.
-  - `agy help` lists `agent`, `agents`, `changelog`, `help`, `install`, `mcp`, `mic-serve`, `models`, `plugin`, `plugins`, `remote-control`, `update` — **no `usage` subcommand** (`agy help usage` returns `Error: unknown subcommand: usage`).
-  - No public ACP spec documents a quota/tier extension RPC behind `_meta.antigravity.tier: true`. Unlike Claude's `_meta["_claude/rateLimit"].unifiedWindows`, `agy acp` does not currently push 5-hour/weekly plan usage or reset times over ACP.
-- **Cost estimation:** Each turn's token counts (`inputTokens`, `outputTokens`, `cachedReadTokens`, `cachedWriteTokens`, `thoughtTokens`) and active model (`configOptions` `id: "model"`) are known, so an approximate API-equivalent cost could be computed from a pricing table if desired — though Google AI consumer tiers (Free / Pro / Ultra) meter work against 5-hour and weekly quota pools rather than API dollars.
+  - `agy help` lists `agent`, `agents`, `changelog`, `help`, `install`, `mcp`, `mic-serve`, `models`, `plugin`, `plugins`, `remote-control`, `update`. `agy models --help` shows only `List available models` (`-h`/`--help`; changelog also notes `--output-format json|stream-json`), and `entrypoints.modelsReport` lists models/effort without quota percentages or reset times.
+  - `agy usage` is **not** registered in CLI `1.4.8` (`agy usage` exits with `Error: unexpected argument "usage"`; the binary's internal changelog notes it was added in a later 1.5.22 track).
+  - **Non-interactive quota route already in `agy` 1.4.8:** `agy changelog` and `cli/printmode/headless_commands.go` (`usageReport`, `quotaData`, `quotaJSON`, `groupJSON`, `creditsJSON`) document **`agy -p "/usage" --output-format json`** (and `-p "/quota"`, `-p "/credits"`). Print mode answers these read-only slash commands directly with structured quota groups (`remaining_percentage`, `reset_time`, `remaining_credits`) **without starting an agent turn, spending quota, or leaving a conversation behind**. (Not yet run live outside the sandbox; needs one unsandboxed test run to confirm the exact JSON payload.)
+- **Cost estimation:** Antigravity is a subscription with 5-hour and weekly quota pools (separate pools for Gemini vs. Claude/GPT models), so a dollar figure would mislead; prefer real quota percentages (if fetched cleanly) or Plasma LLM token totals as fallback.
+
+## `agy` permission settings (for shell commands)
+
+Plasma LLM's Auto-mode auto-approval is intentionally limited to Plasma LLM's own MCP servers so it never overrules `agy`'s reviewer on shell commands. Users who want fewer shell-command prompts can configure `agy`'s own settings instead:
+
+- **Config file:** `~/.gemini/antigravity-cli/settings.json` (not created by default; `agy acp` loads it via `acp/server/server.loadSettings` and `settingsProvider`).
+- **Command allow/ask/deny rules (`permissions`):** Precedence is `deny > ask > allow`. Commands use `command(<prefix>)` (word-by-word prefix match), `command(*)` (wildcard), or `command(regex:<pattern>)`:
+  ```json
+  {
+    "permissions": {
+      "allow": ["command(git status)", "command(cmake --build)"],
+      "ask": [],
+      "deny": []
+    }
+  }
+  ```
+- **Tool permission mode (`toolPermission`):** `"request-review"` (default: workspace sandbox auto-runs, unsandboxed commands/edits prompt), `"always-proceed"` (Turbo equivalent — auto-approves tool confirmations while still honoring `deny` rules), or `"strict"`. `--dangerously-skip-permissions` skips tool prompts for one CLI run (plans still wait for review).
+- Interactive `/permissions` and `/config` in `agy` edit these settings; in ACP sessions, editing `~/.gemini/antigravity-cli/settings.json` directly is the equivalent (not yet live-tested under `agy acp`).
+
+## `agy remote-control` (research notes)
+
+Checked via `agy remote-control --help` / `start --help` / `status --help`, `agy changelog`, and the `agy` binary (without starting the daemon):
+
+1. **What it offers:** `agy remote-control start` registers an always-on headless background daemon (`systemd` user service on Linux, or background fallback; `--name` labels the machine, `--session` limits it to the login session) that connects outbound via an authenticated WebRTC/WebChannel mesh (`MeshDaemon`) to Antigravity's website (`antigravity.google`) so local sessions and `settings.json` can be viewed and controlled from a browser. (`--remote-control` / `/remote-control` does the same for a single interactive session.)
+2. **Quota figures:** Yes — the relay proxies `LanguageServerService` RPCs including `RetrieveUserQuotaSummary`, `GetUserStatus`, and `ClaimBankedQuotaReset`, which is how the browser UI shows quota pools and refresh timers. That transport is tied to Google's web relay, not a local API for Plasma LLM.
+3. **Conflicts with Plasma LLM:** Yes. `remote-control` runs a shared local CLI server and shares conversation storage/settings; opening the same conversation in both a browser Remote Control session and a Plasma LLM `agy acp` tab can interleave turns/writes (`agy` itself warns when a conversation is already open in another CLI instance), and browser edits write back to `settings.json`. Not recommended alongside Plasma LLM.
 
 ## Commands and compaction
 
