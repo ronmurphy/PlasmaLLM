@@ -47,7 +47,7 @@ Tool updates carry a top-level `name` and no `_meta.claudeCode`:
 ## Usage, quotas and turn results
 
 - **`usage_update`:** Contains only `{"sessionUpdate": "usage_update", "used": N, "size": 1048576}` — **no `_meta`, no `cost`, and no plan/quota/rate-limit/reset fields.** The header context bar and `context_check` work from `used` and `size`.
-- **`session/prompt` result:** Contains only `stopReason` and a single aggregate `usage` object: `inputTokens`, `outputTokens`, `cachedReadTokens`, `cachedWriteTokens`, `thoughtTokens`, `totalTokens`. **No `_meta`, no `cost`, and no per-model breakdown.** `TokenLog` records the first four; `thoughtTokens` is reported separately from `outputTokens` and is not currently logged.
+- **`session/prompt` result:** Contains only `stopReason` and a single aggregate `usage` object: `inputTokens`, `outputTokens`, `cachedReadTokens`, `cachedWriteTokens`, `thoughtTokens`, `totalTokens`. **No `_meta`, no `cost`, and no per-model breakdown.** `TokenLog` records `input`, `output`, `cacheRead`, `cacheWrite`, and `thought` (keeping `thoughtTokens` separate from `output`).
 - **`initialize` `_meta.antigravity.tier`:** Holds the boolean capability flag `true` (`_meta.antigravity: { tier: true, systemPrompt: { append: true }, autoReview: true }`), not a tier name, quota percentage, credits balance, or reset time. No plan/tier/quota/credits/limit/reset fields appeared anywhere in live ACP traffic (`initialize`, `session/load`, `usage_update`, or `session/prompt` results).
 - **Commands & CLI (checked via `available_commands_update` and `agy help` on CLI `1.4.8` / ACP `1.5.25`):**
   - `available_commands_update` has **no** `/usage`, `/quota`, `/status`, or `/cost` command.

@@ -595,15 +595,18 @@ def run_prompt(msg):
         chunk(sid, "agent_message_chunk", f"The context is at {used} tokens.")
         update(sid, claude_usage(used, cost=1.25, plan=False), record=False)
         return finish(sid, session, "end_turn")
-    # "tokens READ COMMAND PICTURES COST" (TASKLIST item 65): a turn as
+    # "tokens READ COMMAND PICTURES COST [THOUGHT]" (TASKLIST item 65): a turn as
     # Claude's adapter reports it, for the app's token log: a Read whose
     # result comes as rawOutput (and as content, the same text: counted
     # once) and a subagent's search with it, a command whose output comes
     # as terminal output (all, then a delta), PICTURES screenshots of 1500x1000 (2000 tokens each), the
-    # running cost grown by COST, and the result's real counts by model.
+    # running cost grown by COST, and the result's real counts by model (plus
+    # thoughtTokens in usage when THOUGHT is given).
     if text.startswith("tokens "):
-        read, command, pictures = (int(n) for n in text.split()[1:4])
-        TOKENS_COST[0] += float(text.split()[4])
+        parts = text.split()
+        read, command, pictures = (int(n) for n in parts[1:4])
+        TOKENS_COST[0] += float(parts[4])
+        thought = int(parts[5]) if len(parts) > 5 else None
         if read:
             if ANTIGRAVITY_TOOLS:
                 update(sid, {"sessionUpdate": "tool_call", "toolCallId": t(1), "name": "read_file", "title": "File notes.md",
@@ -662,6 +665,8 @@ def run_prompt(msg):
             update(sid, claude_usage(50000, cost=TOKENS_COST[0], plan=False), record=False)
         chunk(sid, "agent_message_chunk", "Counted.")
         main = {"inputTokens": 10, "outputTokens": 500, "cachedReadTokens": 20000, "cachedWriteTokens": 3000}
+        if thought is not None:
+            main["thoughtTokens"] = thought
         helper = {"inputTokens": 40, "outputTokens": 8, "cachedReadTokens": 0, "cachedWriteTokens": 0}
         result = finish(sid, session, "end_turn")
         result["usage"] = dict(main, totalTokens=sum(main.values()))

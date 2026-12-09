@@ -40,7 +40,7 @@ check = pt.check
 
 PROMPTS = [
     "tokens 4000 2000 1 0.10",        # 0
-    "tokens 8000 0 0 0.25",           # 1
+    "tokens 8000 0 0 0.25 1200",      # 1: also reports thoughtTokens
     'tool compact_after_turn {}',     # 2: then the app's /compact turn
     "tokens 1000 400 1 0.05",         # 3
     'tool context_check {}',          # 4
@@ -98,8 +98,11 @@ def check_run(run, r):
           and first.get("by") == "person" and first.get("stop") == "end_turn" and isinstance(first.get("ms"), int),
           "a line names its project, chat, agent, who started the turn and how it ended", {k: first.get(k) for k in
                                                                                          ("project", "agent", "by", "stop", "ms")})
-    check((first.get("input"), first.get("output"), first.get("cacheRead"), first.get("cacheWrite")) == (10, 500, 20000, 3000),
+    check((first.get("input"), first.get("output"), first.get("cacheRead"), first.get("cacheWrite")) == (10, 500, 20000, 3000)
+          and "thought" not in first,
           "the turn's real counts, as the agent gave them", first)
+    check(lines[1].get("thought") == 1200 and lines[1].get("output") == 500,
+          "thoughtTokens logged as its own thought field, not folded into output", lines[1])
     check(first.get("models") == {"claude-opus-5-5": {"input": 10, "output": 500, "cacheRead": 20000, "cacheWrite": 3000},
                                   "claude-haiku-4-5": {"input": 40, "output": 8, "cacheRead": 0, "cacheWrite": 0}},
           "and by model", first.get("models"))

@@ -74,12 +74,14 @@ void pruneOldDays()
 
 QJsonObject countsOf(const QJsonObject &usage)
 {
-    // ACP's usage: inputTokens leaves out the cache's (the API's way). The
-    // adapter's `_meta.quota` counts name cache reads as codex-acp does,
+    // ACP's usage: inputTokens leaves out the cache's (the API's way), and
+    // thoughtTokens is kept separate from outputTokens as the agent reports it.
+    // The adapter's `_meta.quota` counts name cache reads as codex-acp does,
     // cachedInputTokens.
     QJsonObject out;
     for (const auto &[from, to] : {std::pair{u"inputTokens"_s, u"input"_s},
                                    std::pair{u"outputTokens"_s, u"output"_s},
+                                   std::pair{u"thoughtTokens"_s, u"thought"_s},
                                    std::pair{u"cachedReadTokens"_s, u"cacheRead"_s},
                                    std::pair{u"cachedInputTokens"_s, u"cacheRead"_s},
                                    std::pair{u"cachedWriteTokens"_s, u"cacheWrite"_s}}) {
