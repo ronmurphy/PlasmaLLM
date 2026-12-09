@@ -1038,10 +1038,14 @@ private:
     // agent can't use one).
     QJsonArray clientMcpServers();
     void updateAgentTools();
-    // The tool server's instructions, naming only the tools offered.
-    static QString toolInstructions(const QJsonArray &tools);
+    // The tool server's instructions, naming only the tools offered. `brief`:
+    // the shorter wording for the in-chat block (agents without systemPrompt).
+    static QString toolInstructions(const QJsonArray &tools, bool brief = false);
     // Current permission mode id from configOptions ("mode") or legacy modes.
     QString effectiveModeId() const;
+    // Sets the permission mode's value in the raw config options (and what is
+    // built from them), so effectiveModeId() follows a change made or seen here.
+    void setModeOptionValue(const QString &modeId);
     // {server, tool} if `toolCall` belongs to one of this session's own MCP
     // servers (plasmallm, tablet, or a listed device app), else empty.
     std::pair<QString, QString> ownMcpToolOf(const QJsonObject &toolCall) const;

@@ -154,7 +154,7 @@ def first_run(stage, alpha, log):
     for words in ("todo_add", "note_send", "pixel_person"):
         check(words in tour, f"its tour lists {words}: it has the app's tools", tour[:400])
     check("isn't installed" not in tour, "and doesn't say the bridge is missing", tour[:400])
-    prompt_when_free(phone, opened["sessionId"], 'tool? todo_add {"text": "Bridged item"}')
+    prompt_when_free(phone, opened["sessionId"], 'tool! todo_add {"text": "Bridged item"}')
 
     def called():
         _, replied = history(phone, opened["sessionId"], alpha)
@@ -163,6 +163,9 @@ def first_run(stage, alpha, log):
     replied = wait_until("No Tools called todo_add", called)
     check("(plasmallm tools: " in replied and "pixel_person" in replied, "it lists the app's tools over stdio", replied[-600:])
     check("`todo_add` said:" in replied, "and its call comes back through the bridge", replied[-600:])
+    # The server's own instructions (what Claude reads) keep the full guide; only the in-chat copy is brief.
+    check("(plasmallm instructions: Tools of Plasma LLM" in replied and "When one search answers the question" in replied,
+          "the server's instructions keep the full wording of the guide", replied[:600])
     with open(os.path.join(alpha, "TASKLIST.md")) as f:
         check("Bridged item" in f.read(), "the item is in the folder's to-do list")
 
@@ -180,6 +183,8 @@ def first_run(stage, alpha, log):
           and sent[0].rstrip().endswith("</system-reminder>"),
           "it got them once, the guide, to-do list and tool instructions, in a reminder block",
           [s[:200] for s in sent])
+    check("code_map outlines files" in sent[0] and "When one search answers the question" not in sent[0],
+          "and the guide in them is the brief wording (it's sent again after each compaction)", sent[0][-500:])
     check(not instructions(sid), "an agent that takes systemPrompt doesn't")
     said, _ = history(phone, opened["sessionId"], alpha)
     check("system-reminder" not in said and "busy 0.2" in said, "the chat and devices show the message without them", said[:300])

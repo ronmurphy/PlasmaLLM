@@ -48,9 +48,27 @@ QString fallbackLabel(const QString &key)
     return key;
 }
 
+// What the file would hold if the last save had worked. When the folder can't
+// be written (read-only, full disk) the rules still hold for the rest of the
+// run, as they did before they were saved to disk; the next save that works
+// writes them. `path` is the file it stands in for.
+struct Unsaved {
+    QString path;
+    QJsonObject root;
+    bool pending = false;
+};
+Unsaved &unsaved()
+{
+    static Unsaved instance;
+    return instance;
+}
+
 QJsonObject loadRoot()
 {
     const QString path = AllowRules::filePath();
+    if (const Unsaved &held = unsaved(); held.pending && held.path == path) {
+        return held.root;
+    }
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly)) {
         return {};
@@ -97,24 +115,30 @@ bool pruneExpiredChats(QJsonObject &root)
     return pruned;
 }
 
-bool saveRoot(QJsonObject root)
+void saveRoot(QJsonObject root)
 {
     pruneExpiredChats(root);
     const QString path = AllowRules::filePath();
+    // Not written: keep it in memory instead, so the rule still counts.
+    const auto keepInMemory = [&root, &path] {
+        unsaved() = Unsaved{path, root, true};
+    };
     QDir().mkpath(QFileInfo(path).absolutePath());
     QSaveFile file(path);
     if (!file.open(QIODevice::WriteOnly)) {
         qWarning().noquote() << u"Could not open %1 for writing: %2"_s.arg(path, file.errorString());
-        return false;
+        keepInMemory();
+        return;
     }
     file.setPermissions(QFile::ReadOwner | QFile::WriteOwner); // saved commands can hold secrets
     file.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
     if (!file.commit()) {
         qWarning().noquote() << u"Could not save %1: %2"_s.arg(path, file.errorString());
-        return false;
+        keepInMemory();
+        return;
     }
     QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner);
-    return true;
+    unsaved() = Unsaved{};
 }
 
 bool arrayHasKey(const QJsonArray &rules, const QString &key)
@@ -253,9 +277,8 @@ void AllowRules::addChatRule(const QString &sessionId, const QString &key, const
     chat.insert(u"rules"_s, upsertRule(chat.value(u"rules").toArray(), key, label));
     chats.insert(sessionId, chat);
     root.insert(u"chats"_s, chats);
-    if (saveRoot(root)) {
-        Q_EMIT notifier()->changed();
-    }
+    saveRoot(root);
+    Q_EMIT notifier()->changed();
 }
 
 void AllowRules::addProjectRule(const QString &folder, const QString &agentId, const QString &key, const QString &label)
@@ -284,9 +307,8 @@ void AllowRules::addProjectRule(const QString &folder, const QString &agentId, c
                                     {u"rules"_s, upsertRule({}, key, label)}});
     }
     root.insert(u"projects"_s, projects);
-    if (saveRoot(root)) {
-        Q_EMIT notifier()->changed();
-    }
+    saveRoot(root);
+    Q_EMIT notifier()->changed();
 }
 
 void AllowRules::removeChatRule(const QString &sessionId, const QString &key)
@@ -305,9 +327,8 @@ void AllowRules::removeChatRule(const QString &sessionId, const QString &key)
         chats.insert(sessionId, chat);
     }
     root.insert(u"chats"_s, chats);
-    if (saveRoot(root)) {
-        Q_EMIT notifier()->changed();
-    }
+    saveRoot(root);
+    Q_EMIT notifier()->changed();
 }
 
 void AllowRules::removeProjectRule(const QString &folder, const QString &agentId, const QString &key)
@@ -331,9 +352,8 @@ void AllowRules::removeProjectRule(const QString &folder, const QString &agentId
         }
     }
     root.insert(u"projects"_s, projects);
-    if (saveRoot(root)) {
-        Q_EMIT notifier()->changed();
-    }
+    saveRoot(root);
+    Q_EMIT notifier()->changed();
 }
 
 QVariantList AllowRules::projectRules() const

@@ -447,6 +447,27 @@ def second_run(stage, beta, saved_chat, agy_chat, log):
           and "allow-rules.json could not be read" in open(log, errors="replace").read(),
           "corrupt allow-rules.json is moved to .bad, logged, and replaced with mode 0600",
           (os.path.exists(bad_path), oct(os.stat(rules_path).st_mode & 0o777) if os.path.exists(rules_path) else None))
+
+    # A data folder that can't be written: the rule still holds for the rest of the run
+    # (kept in memory), and the failure is logged.
+    data_dir = os.path.dirname(rules_path)
+    ask_fourth = {"sessionId": agy_chat, "prompt": [{"type": "text", "text": "ask-mcp mcp_fourth_server_run {}"}]}
+    os.chmod(data_dir, 0o555)
+    try:
+        phone.inbox.clear()
+        req = phone.send_request("session/prompt", ask_fourth)
+        perm = phone.wait(lambda m: m.get("method") == "session/request_permission", what="permission with a read-only data folder")
+        phone.send({"jsonrpc": "2.0", "id": perm["id"],
+                    "result": {"outcome": {"outcome": "selected", "optionId": "plasmallm-allow-in-chat"}}})
+        phone.answer(req, "session/prompt")
+        phone.inbox.clear()
+        phone.request("session/prompt", ask_fourth)
+        check(not any(m.get("method") == "session/request_permission" for m in phone.inbox)
+              and "Permission: allow." in phone.texts("agent_message_chunk")
+              and "Could not open" in open(log, errors="replace").read(),
+              "a rule that can't be saved (read-only folder) still holds in memory, and the failure is logged")
+    finally:
+        os.chmod(data_dir, 0o755)
     phone.request("_plasmallm/close_tab", {"tabId": fresh_tab["tabId"]})
     phone.close()
 

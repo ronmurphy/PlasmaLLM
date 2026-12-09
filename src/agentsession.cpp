@@ -1580,9 +1580,10 @@ QString AgentSession::inChatInstructionsText() const
 {
     QString text = systemPromptText();
     // Agents without ACP systemPrompt (like Antigravity) also don't surface MCP
-    // server instructions in the prompt, so include the plasmallm tool guide.
+    // server instructions in the prompt, so include the plasmallm tool guide,
+    // in its brief wording: this block is sent again after each compaction.
     if (m_toolServer && !m_toolServer->url().isEmpty()) {
-        if (const QString tools = m_toolServer->instructions().trimmed(); !tools.isEmpty()) {
+        if (const QString tools = toolInstructions(m_toolServer->tools(), true).trimmed(); !tools.isEmpty()) {
             text += u"\n\n"_s + tools;
         }
     }
@@ -1643,6 +1644,13 @@ void AgentSession::applySessionSetup(const QJsonObject &result)
 
 namespace
 {
+// The select option that holds the permission mode (id or category "mode").
+bool isModeOption(const QJsonObject &option)
+{
+    return (option.value(u"category").toString() == u"mode"_s || option.value(u"id").toString() == u"mode"_s)
+        && option.value(u"type").toString() == u"select"_s;
+}
+
 // Whether a config option, as the agent sent it, offers `value`.
 bool optionOffers(const QJsonObject &option, const QJsonValue &value)
 {
@@ -3116,17 +3124,23 @@ void AgentSession::setMode(const QString &modeId)
     }
     const QString previous = m_currentModeId;
     m_currentModeId = modeId;
+    // The raw options effectiveModeId() reads change at once too, not only
+    // when the agent says so: a request in between is judged by the new mode.
+    setModeOptionValue(modeId);
     Q_EMIT modesChanged();
     const QString sessionId = m_sessionId;
     m_peer->sendRequest(
         u"session/set_mode"_s,
         QJsonObject{{u"sessionId"_s, sessionId}, {u"modeId"_s, modeId}},
         {},
-        [this, previous, sessionId](int code, const QString &message, const QJsonValue &data) {
+        [this, previous, modeId, sessionId](int code, const QString &message, const QJsonValue &data) {
             if (sessionId != m_sessionId) {
                 return;
             }
             m_currentModeId = previous;
+            if (effectiveModeId() == modeId) { // not already changed again
+                setModeOptionValue(previous);
+            }
             Q_EMIT modesChanged();
             m_chat->appendNotice(u"error"_s, u"Could not change mode: "_s + describeError(code, message, data));
         });
@@ -3166,6 +3180,21 @@ void AgentSession::changeConfigOption(const QString &configId,
     const QString folder = effectiveCwd();
     const QString agent = m_agentId;
 
+    // A mode pick also goes into the raw options effectiveModeId() reads, at
+    // once (a request in between is judged by it), and is undone if the agent
+    // refuses, so the app never believes in an `auto` the agent didn't enter.
+    QString previousMode;
+    const QString pickedMode = isBool ? QString() : value.toString();
+    for (const QJsonValue &v : std::as_const(m_configOptionsJson)) {
+        const QJsonObject option = v.toObject();
+        if (option.value(u"id").toString() == configId && isModeOption(option)) {
+            previousMode = effectiveModeId();
+        }
+    }
+    if (!previousMode.isEmpty()) {
+        setModeOptionValue(pickedMode);
+    }
+
     // Optimistic local update so the UI does not snap back while waiting.
     for (QVariant &v : m_configOptions) {
         QVariantMap option = v.toMap();
@@ -3202,9 +3231,12 @@ void AgentSession::changeConfigOption(const QString &configId,
                 done(m_configOptionsJson, {});
             }
         },
-        [this, sessionId, done](int code, const QString &message, const QJsonValue &data) {
+        [this, sessionId, done, previousMode, pickedMode](int code, const QString &message, const QJsonValue &data) {
             if (sessionId != m_sessionId) {
                 return;
+            }
+            if (!previousMode.isEmpty() && effectiveModeId() == pickedMode) { // not already changed again
+                setModeOptionValue(previousMode);
             }
             m_chat->appendNotice(u"error"_s, u"Could not change the setting: "_s + describeError(code, message, data));
             if (done) {
@@ -3494,23 +3526,7 @@ void AgentSession::handleSessionUpdate(const QJsonObject &params)
         m_currentModeId = update.value(u"currentModeId").toString();
         // Keep a configOptions mode entry in sync so effectiveModeId() sees a
         // lone current_mode_update (without a follow-up config_option_update).
-        if (!m_currentModeId.isEmpty() && !m_configOptionsJson.isEmpty()) {
-            QJsonArray updated;
-            bool changed = false;
-            for (const QJsonValue &v : std::as_const(m_configOptionsJson)) {
-                QJsonObject o = v.toObject();
-                if ((o.value(u"category").toString() == u"mode"_s || o.value(u"id").toString() == u"mode"_s)
-                    && o.value(u"type").toString() == u"select"_s
-                    && o.value(u"currentValue").toString() != m_currentModeId) {
-                    o.insert(u"currentValue"_s, m_currentModeId);
-                    changed = true;
-                }
-                updated.append(o);
-            }
-            if (changed) {
-                setConfigOptionsFromJson(updated);
-            }
-        }
+        setModeOptionValue(m_currentModeId);
         Q_EMIT modesChanged();
     } else if (type == u"config_option_update"_s) {
         setConfigOptionsFromJson(update.value(u"configOptions").toArray());
@@ -3873,8 +3889,7 @@ QString AgentSession::effectiveModeId() const
 {
     for (const QJsonValue &v : m_configOptionsJson) {
         const QJsonObject o = v.toObject();
-        if ((o.value(u"category").toString() == u"mode"_s || o.value(u"id").toString() == u"mode"_s)
-            && o.value(u"type").toString() == u"select"_s) {
+        if (isModeOption(o)) {
             const QString value = o.value(u"currentValue").toString();
             if (!value.isEmpty()) {
                 return value;
@@ -3882,6 +3897,26 @@ QString AgentSession::effectiveModeId() const
         }
     }
     return m_currentModeId;
+}
+
+void AgentSession::setModeOptionValue(const QString &modeId)
+{
+    if (modeId.isEmpty()) {
+        return;
+    }
+    QJsonArray updated;
+    bool changed = false;
+    for (const QJsonValue &v : std::as_const(m_configOptionsJson)) {
+        QJsonObject o = v.toObject();
+        if (isModeOption(o) && o.value(u"currentValue").toString() != modeId) {
+            o.insert(u"currentValue"_s, modeId);
+            changed = true;
+        }
+        updated.append(o);
+    }
+    if (changed) {
+        setConfigOptionsFromJson(updated);
+    }
 }
 
 void AgentSession::handlePermissionRequest(const QJsonValue &id, const QJsonObject &params)
@@ -4128,7 +4163,7 @@ void AgentSession::setConfigOptionsFromJson(const QJsonArray &options)
     for (const QJsonValue &v : options) {
         const QJsonObject o = v.toObject();
         const QString type = o.value(u"type").toString();
-        if ((o.value(u"category").toString() == u"mode"_s || o.value(u"id").toString() == u"mode"_s) && type == u"select"_s) {
+        if (isModeOption(o)) {
             modeFromOption = o.value(u"currentValue").toString();
         }
         QVariantMap option{

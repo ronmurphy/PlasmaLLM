@@ -327,6 +327,21 @@ Item {
             } },
             { until: () => root.turnsDone === 21, then: () => {
                 check(s(0).pendingPermissionCount === 0, "exact same CommandLine auto-allows from saved rule");
+                s(0).sendPrompt("refuse-next-mode", []); // the mock refuses the next mode change
+            } },
+            { until: () => root.turnsDone === 22, then: () => {
+                s(0).setConfigOption("mode", "auto");
+            } },
+            { until: () => s(0).chat.transcript().indexOf("Could not change the setting") >= 0, then: () => {
+                check(s(0).configOptions.some(o => o.id === "mode" && o.currentValue === "default"),
+                      "a switch to auto the agent refused is undone in the options");
+                s(0).sendPrompt('ask-mcp mcp_plasmallm_note_send {"to": "all", "text": "hi"}', []);
+            } },
+            { until: () => s(0).pendingPermissionCount === 1, then: () => {
+                check(true, "and the app doesn't believe in that auto: note_send still asks");
+                s(0).respondPermission(root.lastPermKey, "deny");
+            } },
+            { until: () => root.turnsDone === 23, then: () => {
                 Qt.quit();
             } },
         ];
@@ -407,7 +422,7 @@ def main():
         run("the usual tools", {})
         run("with the test window's ui_* tools and a language server", {"PLASMALLM_UI_TOOLS": "1", **LSP})
         run("Claude asking before each tool", {"MOCK_ASK_APP_TOOLS": "1", **LSP}, "asking()", 7)
-        work, text = run("Antigravity tool names", {"MOCK_ASK_APP_TOOLS": "1"}, "antigravity()", 25,
+        work, text = run("Antigravity tool names", {"MOCK_ASK_APP_TOOLS": "1"}, "antigravity()", 28,
                          agent_args="--no-http-mcp --no-system-prompt --antigravity-tools")
         check_antigravity_logs(work, text)
     except (AssertionError, subprocess.TimeoutExpired) as e:

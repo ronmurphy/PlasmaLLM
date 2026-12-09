@@ -212,6 +212,8 @@ if os.environ.get("MOCK_MODE_OPTION"):
                            "options": [{"value": "default", "name": "Manual"},
                                        {"value": "bypassPermissions", "name": "Bypass permissions"}]})
 
+REFUSE_NEXT_MODE = [False]  # "refuse-next-mode" in a prompt
+
 # Each chat's own options, as Claude's adapter keeps a pick only for its chat
 # (a reopened chat starts from the defaults again).
 session_options = {}
@@ -663,6 +665,14 @@ def run_prompt(msg):
         chunk(sid, "agent_message_chunk", "Permission: " + chosen + ".")
         return finish(sid, session, "end_turn")
 
+    # "refuse-next-mode": the agent refuses the next mode change (set_mode, or
+    # set_config_option for "mode") with an error, to test that the app
+    # doesn't keep believing in a mode the agent didn't enter.
+    if text == "refuse-next-mode":
+        REFUSE_NEXT_MODE[0] = True
+        chunk(sid, "agent_message_chunk", "I will refuse the next mode change.")
+        return finish(sid, session, "end_turn")
+
     # "ask-like-antigravity": an MCP tool's approval as Antigravity asks (Allow and Deny only),
     # twice, so the app's "Always allow in this chat" can be tried in the window.
     if text == "ask-like-antigravity":
@@ -961,14 +971,15 @@ def run_prompt(msg):
         return finish(sid, session, "end_turn")
 
     # "tool? name {...}" also says in the chat which tools the server offers,
-    # and an error's text. "fswrite PATH TEXT" writes a file of the project
+    # and an error's text; "tool! name {...}" also the server's instructions.
+    # "fswrite PATH TEXT" writes a file of the project
     # through the client (fs/write_text_file, as an edit does), "touch PATH
     # TEXT" straight to the disk, as a command would, which the client
     # doesn't hear of ("\\n" in TEXT for a line break). "wait SECONDS"
     # pauses, e.g. so the app has read what a turn starts with. "edit PATH
     # TEXT" writes it as Claude's Edit does: a tool call with its diff. "run
     # COMMAND" is a command as Claude's adapter sends it (not run).
-    tool_lines = [line for line in text.splitlines() if line.startswith(("tool ", "tool? ", "fswrite ", "touch ", "wait ", "edit ", "run "))]
+    tool_lines = [line for line in text.splitlines() if line.startswith(("tool ", "tool? ", "tool! ", "fswrite ", "touch ", "wait ", "edit ", "run "))]
     if tool_lines:
         for n, line in enumerate(tool_lines, 1):
             how, _, rest = line.partition(" ")
@@ -1004,7 +1015,8 @@ def run_prompt(msg):
                     with open(path, "w") as f:
                         f.write(args + "\n")
                 continue
-            call_client_tool(sid, t(n), name, json.loads(args) if args.strip() else {}, "plasmallm" if how == "tool?" else None)
+            call_client_tool(sid, t(n), name, json.loads(args) if args.strip() else {}, "plasmallm" if how in ("tool?", "tool!") else None,
+                             show_instructions=how == "tool!")
         chunk(sid, "agent_message_chunk", "Done.")
         return finish(sid, session, "end_turn")
 
@@ -1576,6 +1588,10 @@ def handle(msg):
         remote_cancelled = True
         if params.get("sessionId") in busy_turns:
             busy_turns[params["sessionId"]]["cancel"].set()
+    elif method in ("session/set_mode", "session/set_config_option") and REFUSE_NEXT_MODE[0] and (
+            method == "session/set_mode" or params.get("configId") == "mode"):
+        REFUSE_NEXT_MODE[0] = False
+        send({"jsonrpc": "2.0", "id": mid, "error": {"code": -32000, "message": "The mode can't be changed now."}})
     elif method == "session/set_mode":
         send({"jsonrpc": "2.0", "id": mid, "result": {}})
         update(params["sessionId"], {"sessionUpdate": "current_mode_update", "currentModeId": params["modeId"]},

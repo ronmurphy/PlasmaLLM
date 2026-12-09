@@ -225,44 +225,85 @@ bool AgentSession::autoAllowedInAutoMode(const QJsonObject &toolCall, QString *s
     return true;
 }
 
-QString AgentSession::toolInstructions(const QJsonArray &tools)
+QString AgentSession::toolInstructions(const QJsonArray &tools, bool brief)
 {
     QSet<QString> offered;
     for (const QJsonValue &tool : tools) {
         offered.insert(tool.toObject().value(u"name").toString());
     }
     // Each sentence only when all the tools it names are offered.
+    // `text` is the guide as the MCP server's instructions (what Claude reads);
+    // `brief` is the shorter wording for the in-chat block, which an agent
+    // without a systemPrompt gets in its first message and again after each
+    // compaction, so every token there is paid more than once.
     struct Part {
         QStringList tools;
         QString text;
+        QString brief;
     };
     static const QList<Part> parts{
-        {{u"screenshot"_s}, u"screenshot captures the app window or desktop (when allowed)."_s},
-        {{u"read_log"_s}, u"read_log shows recent ACP traffic and adapter stderr."_s},
-        {{u"todo_add"_s, u"todo_done"_s}, u"todo_add and todo_done update the shared TASKLIST.md."_s},
-        {{u"show"_s}, u"show opens a file or tab in the side panel."_s},
-        {{u"get_selection"_s}, u"get_selection reads the user's side-panel selection."_s},
-        {{u"wake_me"_s}, u"wake_me wakes you later (command done, file changed, or timer) so you can end your turn."_s},
-        {{u"note_send"_s, u"notes_read"_s}, u"note_send and notes_read pass notes between project tabs' agents."_s},
-        {{u"devices"_s}, u"devices lists connected phones/tablets (DroidACP)."_s},
-        {{u"app_status"_s}, u"app_status reports the running build and pending changes."_s},
+        {{u"screenshot"_s},
+         u"screenshot lets you see what the user sees (the app's window, or the whole desktop when allowed), e.g. to check a UI you changed."_s,
+         u"screenshot captures the app window or desktop (when allowed)."_s},
+        {{u"read_log"_s},
+         u"read_log shows the app's log: the ACP messages between the app and you, and your adapter's stderr, for debugging."_s,
+         u"read_log shows recent ACP traffic and adapter stderr."_s},
+        {{u"todo_add"_s, u"todo_done"_s},
+         u"todo_add and todo_done keep the project's to-do list (TASKLIST.md), shared with the user."_s,
+         u"todo_add and todo_done update the shared TASKLIST.md."_s},
+        {{u"show"_s},
+         u"show opens a file at a line (or a tab) in the app's side panel for the user to see."_s,
+         u"show opens a file or tab in the side panel."_s},
+        {{u"get_selection"_s},
+         u"get_selection reads what the user selected in the side panel."_s,
+         u"get_selection reads the user's side-panel selection."_s},
+        {{u"wake_me"_s},
+         u"wake_me sends you a message later (a command finished, a file changed, some minutes passed), so you can end your turn instead of waiting."_s,
+         u"wake_me wakes you later (command done, file changed, or timer) so you can end your turn."_s},
+        {{u"note_send"_s, u"notes_read"_s},
+         u"In the app's window, where each tab is a project with its own agent, note_send and notes_read pass notes between those agents."_s,
+         u"note_send and notes_read pass notes between project tabs' agents."_s},
+        {{u"devices"_s},
+         u"devices lists the phones and tablets using the chat (DroidACP)."_s,
+         u"devices lists connected phones/tablets (DroidACP)."_s},
+        {{u"app_status"_s},
+         u"app_status says what the running app is and what a restart would change."_s,
+         u"app_status reports the running build and pending changes."_s},
         {{u"code_map"_s},
+         u"code_map says where a function or type is defined and who uses it, what a file defines and leans on, and what looks unused, by "
+         "matching names across the project's code. When one search answers the question, search. When it would take two or more, ask "
+         "code_map first, in one call: what a big file defines before reading part of it, who uses a name a search would also find in "
+         "comments, notes and longer names, what extends a type, or what looks unused. Its answers give the lines to read. Check its "
+         "suspects before removing anything."_s,
          u"code_map outlines files, definitions, callers, subclasses, and unused suspects by name; use it before multi-step searches "
          "(verify suspects before deleting)."_s},
         {{u"go_to_definition"_s, u"find_references"_s},
+         u"go_to_definition and find_references ask a language server where something is defined and what uses it, exactly, for the "
+         "languages their descriptions name: use them before changing or removing something others may use."_s,
          u"go_to_definition and find_references query language servers for exact definitions and uses before edits."_s},
         {{u"find_implementations"_s},
+         u"find_implementations asks a language server what implements or overrides something: a class's subclasses, a virtual "
+         "method's overrides, a trait's impls. Use it before changing what others must follow."_s,
          u"find_implementations queries language servers for subclasses, overrides, and trait impls."_s},
-        {{u"context_check"_s}, u"context_check reports context usage and compaction distance (warned at 80%)."_s},
-        {{u"week_check"_s}, u"week_check reports Claude 5-hour/weekly plan usage and resets (warned at 80%)."_s},
-        {{u"blast_radius"_s}, u"blast_radius lists code/doc breakages since a turn, chat, or commit; check before building."_s},
+        {{u"context_check"_s},
+         u"context_check says how full this chat is and how far from where it gets compacted; the app also tells you at 80%."_s,
+         u"context_check reports context usage and compaction distance (warned at 80%)."_s},
+        {{u"week_check"_s},
+         u"week_check says how much of the Claude plan's 5-hour session and week is used (the whole account's), and when each "
+         "resets; the app also tells you at 80%."_s,
+         u"week_check reports Claude 5-hour/weekly plan usage and resets (warned at 80%)."_s},
+        {{u"blast_radius"_s},
+         u"blast_radius lists what code changes may have broken (a removed name still used, a call that no longer fits, a deleted "
+         "file still imported, a doc still naming it), since your turn started, the chat's or a git commit: ask it (since a commit) before building, to see "
+         "what a change may have broken. The app also checks when your turn ends."_s,
+         u"blast_radius lists code/doc breakages since a turn, chat, or commit; check before building."_s},
     };
     QStringList out{u"Tools of Plasma LLM, the desktop app the user is chatting with you in."_s};
     for (const Part &part : parts) {
         if (std::all_of(part.tools.cbegin(), part.tools.cend(), [&offered](const QString &name) {
                 return offered.contains(name);
             })) {
-            out.append(part.text);
+            out.append(brief ? part.brief : part.text);
         }
     }
     return out.join(u' ');
