@@ -698,15 +698,6 @@ public:
     Q_INVOKABLE QStringList toolProblems() const;
     // A tool's group ("read", "seen" or "asks"), empty for one in none.
     Q_INVOKABLE static QString toolGroup(const QString &tool);
-    // A tool call's name, whatever the agent: Claude's _meta.claudeCode.toolName,
-    // else top-level "name" (Antigravity and other ACP agents), else the title
-    // when fallbackToTitle is true.
-    Q_INVOKABLE static QString toolCallName(const QJsonObject &toolCall, bool fallbackToTitle = false);
-    // Splits an MCP tool name into {server, tool}: Claude's "mcp__<server>__<tool>"
-    // or Antigravity's "mcp_<server>_<tool>" (optional leading "Run ").
-    static std::pair<QString, QString> splitMcpToolName(const QString &name);
-    // A command tool's shell command from rawInput ("command", or Antigravity's "CommandLine").
-    static QString toolCommandInput(const QJsonObject &input);
     // The app's own tool a tool call is for ("code_map"), or empty.
     Q_INVOKABLE static QString appToolOf(const QJsonObject &toolCall);
     // The agent's own name and title (initialize's agentInfo), and the
@@ -1077,6 +1068,7 @@ private:
     // next compaction, before the next prompt.
     void suggestModelSwitch(int callId, const QJsonObject &arguments);
     void compactionSeen();
+    void finishPlainCompaction(const QString &by, qint64 before, qint64 after, qint64 durationMs);
     void runModelSwitch();
     void finishModelSwitch(const QString &outcome, bool switched);
     void setSwitchCard(const QString &state, const QString &outcome = {});
@@ -1454,6 +1446,16 @@ private:
     bool m_compactCardSeen = false; // the agent sent a compact tool call this turn
     qint64 m_compactBeforeTokens = 0; // context size before /compact started
     qint64 m_compactStartedAt = 0;
+    // Set when /compact ends without a drop yet: some agents (Antigravity
+    // 1.5.25, observed 2026-12-08) report the summarization call's usage
+    // during /compact and only send the smaller context on the next turn's
+    // first usage_update. Checked once on that next usage_update.
+    struct PendingCompact {
+        QString by;
+        qint64 before = 0;
+        qint64 durationMs = 0;
+    };
+    std::optional<PendingCompact> m_compactPending;
     bool m_instructionsBackDue = false; // resend instructions after compaction (!m_supportsSystemPrompt)
     std::optional<QString> m_compactRequested; // compact_after_turn's instructions
     // compact_after_turn's `then`: what the agent carries on with, sent to it

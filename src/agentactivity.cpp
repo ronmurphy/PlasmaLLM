@@ -5,6 +5,7 @@
 #include "agentsession.h"
 #include "pixelpeople.h"
 #include "pixelsprites.h"
+#include "toolnames.h"
 
 #include <QFileInfo>
 #include <QJsonArray>
@@ -22,7 +23,7 @@ constexpr int MaxDetail = 80;
 QString readableTitle(const QString &title)
 {
     QString text = title.simplified();
-    if (const auto [server, tool] = AgentSession::splitMcpToolName(text); !server.isEmpty()) {
+    if (const auto [server, tool] = ToolNames::splitMcpToolName(text); !server.isEmpty()) {
         text = QString(tool).replace(u'_', u' ') + u" · "_s + server;
     }
     return text.size() > MaxDetail ? text.left(MaxDetail - 1) + u'…' : text;
@@ -35,7 +36,7 @@ bool isToolName(const QString &toolName, const QString &title, const QString &na
     if (toolName == name || toolName.endsWith(u"__"_s + name) || title.endsWith(u"__"_s + name)) {
         return true;
     }
-    return AgentSession::splitMcpToolName(toolName).second == name || AgentSession::splitMcpToolName(title).second == name;
+    return ToolNames::splitMcpToolName(toolName).second == name || ToolNames::splitMcpToolName(title).second == name;
 }
 
 // ACP's tool kinds that say what a tool does.
@@ -81,7 +82,7 @@ bool isArt(const QString &toolName, const QString &title, const QString &kind, c
     // The MCP tool's own part of "mcp__<server>__<tool>" or "mcp_<server>_<tool>",
     // else the whole name.
     QString tool = toolName.isEmpty() ? title.trimmed() : toolName;
-    if (const auto [server, mcpTool] = AgentSession::splitMcpToolName(tool); !mcpTool.isEmpty()) {
+    if (const auto [server, mcpTool] = ToolNames::splitMcpToolName(tool); !mcpTool.isEmpty()) {
         tool = mcpTool;
     }
     if (tool.compare(u"pixel_person"_s, Qt::CaseInsensitive) == 0) {
@@ -125,7 +126,7 @@ void AgentSession::trackTool(const QJsonObject &update, bool isNew)
         if (update.value(u"title").isString()) {
             it->title = update.value(u"title").toString();
         }
-        const QString name = toolCallName(update);
+        const QString name = ToolNames::toolCallName(update);
         if (!name.isEmpty()) {
             it->name = name;
         }
@@ -181,7 +182,7 @@ QString AgentSession::activity() const
         if (isToolName(tool.name, tool.title, u"note_send"_s)) {
             return u"note"_s; // only that a note went out, never what it says
         }
-        if (splitMcpToolName(tool.name).first == u"tablet"_s || splitMcpToolName(tool.title).first == u"tablet"_s) {
+        if (ToolNames::splitMcpToolName(tool.name).first == u"tablet"_s || ToolNames::splitMcpToolName(tool.title).first == u"tablet"_s) {
             return u"tablet"_s;
         }
         if (isArt(tool.name, tool.title, tool.kind, tool.paths)) {

@@ -12,6 +12,7 @@
 #include "jsonrpcpeer.h"
 #include "mcpserver.h"
 #include "planusage.h"
+#include "toolnames.h"
 
 #include <QDateTime>
 #include <QJsonArray>
@@ -72,7 +73,7 @@ QString resetText(qint64 ms)
 // mcp_plasmallm_screenshot is "screenshot (plasmallm)".
 QString toolLabel(const QString &name)
 {
-    const auto [server, tool] = AgentSession::splitMcpToolName(name);
+    const auto [server, tool] = ToolNames::splitMcpToolName(name);
     return !server.isEmpty() ? u"%1 (%2)"_s.arg(tool, server) : name;
 }
 

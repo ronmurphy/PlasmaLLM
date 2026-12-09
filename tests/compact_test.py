@@ -433,6 +433,68 @@ def plain_usage_run(stage, zeta, log):
     phone.close()
 
 
+def plain_usage_deferred_run(stage, eta, log):
+    wait_for_log(log, "phone access: Listening on laptop:%d" % PORT)
+    phone = Phone(OWN_PHONE, "phone, deferred non-Claude /compact")
+    sid = phone.request("initialize", init_params())["_meta"]["plasmallm"]["sessionId"]
+    before = len(compacts(stage))
+    # /compact reports summarization usage (> before); drop arrives on the next turn's first usage_update.
+    prompt(phone, sid, "context 300000")
+    sent = compacts(stage)[before:]
+    check(sent == ["/compact"], "deferred-drop agent gets plain /compact", sent)
+    check("Compacted the chat:" not in transcript(log),
+          "no compaction notice before the context actually drops", transcript(log)[-400:])
+    day = os.path.join(stage, "data", "plasmallm", "tokens", datetime.date.today().isoformat() + ".jsonl")
+    comp_before = [json.loads(line) for line in open(day) if json.loads(line).get("chat") == sid and "compaction" in json.loads(line)]
+    check(len(comp_before) == 0, "no compaction logged before the drop arrives", comp_before)
+    # Next turn brings the dropped usage_update (15k): now compaction is recorded and noticed.
+    prompt(phone, sid, "say After deferred compact")
+    check("Compacted the chat: 300k → 15k tokens" in transcript(log),
+          "deferred drop shows compaction notice with original before-tokens", transcript(log)[-600:])
+    comp_after = [json.loads(line) for line in open(day) if json.loads(line).get("chat") == sid and "compaction" in json.loads(line)]
+    check(len(comp_after) == 1 and comp_after[0]["compaction"].get("by") == "app"
+          and comp_after[0]["compaction"].get("before") == 300000 and comp_after[0]["compaction"].get("after") == 15000,
+          "token log records deferred compaction once the drop arrives", comp_after)
+    # Next turn after the drop gets Plasma LLM's instructions again (once only).
+    prompt(phone, sid, "say Instructions turn")
+    prompt(phone, sid, "say Second instructions turn")
+    with open(os.path.join(stage, "store.json")) as f:
+        updates = json.load(f)["sessions"].get(sid, {}).get("updates", [])
+    reminders = [u["content"]["text"] for u in updates
+                 if u.get("sessionUpdate") == "user_message_chunk"
+                 and "You are running inside Plasma LLM" in u["content"].get("text", "")]
+    check(len(reminders) == 2 and "repeated after the compaction" in reminders[1],
+          "deferred-drop agent without systemPrompt gets instructions again once", [r[:120] for r in reminders])
+    phone.close()
+
+
+def plain_usage_nodrop_run(stage, theta, log):
+    wait_for_log(log, "phone access: Listening on laptop:%d" % PORT)
+    phone = Phone(OWN_PHONE, "phone, no-drop /compact")
+    sid = phone.request("initialize", init_params())["_meta"]["plasmallm"]["sessionId"]
+    before = len(compacts(stage))
+    prompt(phone, sid, "context 300000")
+    sent = compacts(stage)[before:]
+    check(sent == ["/compact"], "no-drop agent gets plain /compact", sent)
+    # Next turn still reports high usage (no drop at all).
+    prompt(phone, sid, "context 310000")
+    prompt(phone, sid, 'tool read_log {"source": "app", "lines": 50}')
+    check("Compacted the chat:" not in transcript(log),
+          "no compaction notice when context never drops", transcript(log)[-400:])
+    check("/compact ended with no drop in the context seen" in search_answer(phone, "read_log"),
+          "log notes /compact ended with no context drop", search_answer(phone, "read_log")[-400:])
+    day = os.path.join(stage, "data", "plasmallm", "tokens", datetime.date.today().isoformat() + ".jsonl")
+    comp_lines = [json.loads(line) for line in open(day) if json.loads(line).get("chat") == sid and "compaction" in json.loads(line)]
+    check(len(comp_lines) == 0, "token log does not record a compaction without a drop", comp_lines)
+    with open(os.path.join(stage, "store.json")) as f:
+        updates = json.load(f)["sessions"].get(sid, {}).get("updates", [])
+    reminders = [u["content"]["text"] for u in updates
+                 if u.get("sessionUpdate") == "user_message_chunk"
+                 and "You are running inside Plasma LLM" in u["content"].get("text", "")]
+    check(len(reminders) == 1, "instructions are not resent when /compact did not drop context", [r[:120] for r in reminders])
+    phone.close()
+
+
 def none_run(stage, delta, log):
     wait_for_log(log, "phone access: Listening on laptop:%d" % PORT)
     phone = Phone(OWN_PHONE, "phone, no /compact")
@@ -544,7 +606,7 @@ def main():
     if not os.path.exists(pt.PREVIEW):
         sys.exit(f"Build first: {pt.PREVIEW} is missing")
     stage = tempfile.mkdtemp(prefix="plasmallm-compact-")
-    folders = {name: os.path.join(stage, name) for name in ("alpha", "beta", "gamma", "delta", "zeta")}
+    folders = {name: os.path.join(stage, name) for name in ("alpha", "beta", "gamma", "delta", "zeta", "eta", "theta")}
     for folder in list(folders.values()) + [os.path.join(stage, "claude"), os.path.join(stage, "config", "plasmallm")]:
         os.makedirs(folder)
     # Claude's own point: the user's 400K window, less its reserve.
@@ -559,12 +621,18 @@ def main():
                 ("plain", "gamma", "plain", "", "", lambda log: plain_run(stage, folders["gamma"], log)),
                 ("plain-usage", "zeta", "plain-usage", "tellLastChat=false\n", "--no-system-prompt --antigravity-tools",
                  lambda log: plain_usage_run(stage, folders["zeta"], log)),
+                ("plain-usage-deferred", "eta", "plain-usage-deferred", "tellLastChat=false\n", "--no-system-prompt --antigravity-tools",
+                 lambda log: plain_usage_deferred_run(stage, folders["eta"], log)),
+                ("plain-usage-nodrop", "theta", "plain-usage-nodrop", "tellLastChat=false\n", "--no-system-prompt --antigravity-tools",
+                 lambda log: plain_usage_nodrop_run(stage, folders["theta"], log)),
                 ("none", "delta", "", "", "", lambda log: none_run(stage, folders["delta"], log))]
         sid = None
         for name, folder, compact, settings, agent_args, run in runs:
             print({"first": "A chat in alpha", "second": "After a restart", "off": "With the setting off",
                    "plain": "An agent whose /compact takes nothing",
                    "plain-usage": "An agent without systemPrompt or Claude's compact card",
+                   "plain-usage-deferred": "An agent whose post-compaction usage drop comes on the next turn",
+                   "plain-usage-nodrop": "An agent whose /compact ends with no context drop",
                    "none": "An agent without /compact"}[name])
             app, log = start_app(stage, name, folders[folder], compact, settings, agent_args)
             try:

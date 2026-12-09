@@ -21,6 +21,7 @@
 #include "lsp/servers.h"
 #include "screenshots.h"
 #include "todolist.h"
+#include "toolnames.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -197,7 +198,7 @@ struct ChatAllowRule {
 // as written. A request that names neither isn't offered it.
 ChatAllowRule chatAllowRule(const QJsonObject &toolCall, const QString &kind)
 {
-    const QString name = AgentSession::toolCallName(toolCall);
+    const QString name = ToolNames::toolCallName(toolCall);
     const QString title = toolCall.value(u"title").toString().trimmed();
     if (kind == u"execute"_s) {
         return title.isEmpty() ? ChatAllowRule{} : ChatAllowRule{u"command|"_s + name + u'|' + title, u"Always allow this command in this chat"_s};
@@ -206,7 +207,7 @@ ChatAllowRule chatAllowRule(const QJsonObject &toolCall, const QString &kind)
         return {};
     }
     // The app's own servers' tools by their short names (note_send, tap).
-    const auto [server, tool] = AgentSession::splitMcpToolName(name);
+    const auto [server, tool] = ToolNames::splitMcpToolName(name);
     const QString shown = (server == u"plasmallm"_s || server == u"tablet"_s) ? tool : name;
     return {u"tool|"_s + name, u"Always allow %1 in this chat"_s.arg(shown)};
 }
@@ -407,6 +408,15 @@ constexpr qsizetype MaxNamedText = 64 * 1024; // of one reply, searched for imag
 QString tokensText(qint64 tokens)
 {
     return tokens >= 1000 ? u"%1k"_s.arg(qRound64(tokens / 1000.0)) : QString::number(tokens); // as the header (Utils.formatTokens)
+}
+
+// ", in 12 s" or ", in 1 min 5 s" (empty under half a second).
+QString tookText(qint64 durationMs)
+{
+    const qint64 seconds = qRound64(durationMs / 1000.0);
+    return seconds <= 0 ? QString()
+        : seconds < 60  ? u", in %1 s"_s.arg(seconds)
+                        : u", in %1 min %2 s"_s.arg(seconds / 60).arg(seconds % 60);
 }
 
 // The image file at `where` (a path, ~/…, or a file:// URL; relative to
@@ -1250,6 +1260,7 @@ void AgentSession::resetSessionState()
     m_compactCardSeen = false;
     m_compactBeforeTokens = 0;
     m_compactStartedAt = 0;
+    m_compactPending.reset();
     m_instructionsBackDue = false;
     m_compactArmed = true;
     m_compactRequested.reset();
@@ -2729,24 +2740,29 @@ void AgentSession::dispatchPrompt(const QJsonArray &blocks, bool byApp, bool qui
             }
             finishRemoteControlCommand(true);
             // Non-Claude agents (Antigravity, Codex) don't emit Claude's
-            // compact tool call: record the compaction from the context drop,
-            // arm any pending model switch, and schedule journal + instructions.
-            if (std::exchange(m_compactCommand, false) && !m_compactCardSeen && stopReason == u"end_turn"_s) {
+            // compact tool call. Some emit the dropped usage_update during
+            // /compact; others (Antigravity 1.5.25, observed 2026-12-08) send
+            // the summarization call's usage (after >= before) during /compact
+            // and only send the smaller context on the next turn's first
+            // usage_update. Count it as a compaction only once a drop is seen.
+            const bool wasCompactCommand = std::exchange(m_compactCommand, false);
+            if (wasCompactCommand && !m_compactCardSeen && stopReason == u"end_turn"_s) {
                 const qint64 durationMs = m_compactStartedAt > 0 ? qMax<qint64>(0, nowMs() - m_compactStartedAt) : 0;
                 const qint64 before = m_compactBeforeTokens;
                 const qint64 after = m_contextUsed;
+                const QString by = m_compacting ? u"app"_s : u"command"_s;
                 if (before > 0 && after > 0 && after < before) {
-                    const qint64 seconds = qRound64(durationMs / 1000.0);
-                    const QString took = seconds <= 0 ? QString()
-                        : seconds < 60                ? u", in %1 s"_s.arg(seconds)
-                                                      : u", in %1 min %2 s"_s.arg(seconds / 60).arg(seconds % 60);
-                    m_chat->appendNotice(u"info"_s, u"Compacted the chat: %1 → %2 tokens%3"_s.arg(tokensText(before), tokensText(after), took));
-                    m_tokenLog.recordCompaction(m_compacting ? u"app"_s : u"command"_s, before, after, durationMs);
+                    m_compactPending.reset();
+                    finishPlainCompaction(by, before, after, durationMs);
                 } else if (before > 0) {
-                    m_tokenLog.recordCompaction(m_compacting ? u"app"_s : u"command"_s, before, after, durationMs);
+                    m_compactPending = PendingCompact{by, before, durationMs};
+                } else {
+                    m_compactPending.reset();
+                    appendLog(u"/compact ended with no drop in the context seen"_s);
                 }
-                m_journalBackDue = true;
-                compactionSeen();
+            } else if (!wasCompactCommand && m_compactPending) {
+                m_compactPending.reset();
+                appendLog(u"/compact ended with no drop in the context seen"_s);
             }
             m_tokenLog.turnEnded(effectiveCwd(), sessionId, m_agentId, stopReason, m_contextUsed, result.toObject());
             setStatus(Ready);
@@ -2759,7 +2775,9 @@ void AgentSession::dispatchPrompt(const QJsonArray &blocks, bool byApp, bool qui
                 return;
             }
             cancelPendingPermissions(u"Turn ended"_s);
-            m_compactCommand = false;
+            if (std::exchange(m_compactCommand, false)) {
+                m_compactPending.reset();
+            }
             finishRemoteControlCommand(false);
             if (code == ProcessExitedCode) {
                 return; // handleProcessExit reports this
@@ -2869,7 +2887,7 @@ QJsonObject AgentSession::withLinkedImages(const QJsonObject &params)
             wanted.append(block.value(u"uri").toString());
         }
     }
-    const QString toolName = toolCallName(update);
+    const QString toolName = ToolNames::toolCallName(update);
     if (update.value(u"title").toString() == u"SendUserFile"_s || toolName == u"SendUserFile"_s) {
         m_sendFileTools.insert(id);
     }
@@ -3438,6 +3456,14 @@ void AgentSession::handleSessionUpdate(const QJsonObject &params)
         });
         m_contextUsed = update.value(u"used").toInteger();
         m_contextSize = update.value(u"size").toInteger();
+        if (!m_replaying && m_compactPending) {
+            const PendingCompact pending = *std::exchange(m_compactPending, std::nullopt);
+            if (m_contextUsed > 0 && m_contextUsed < pending.before) {
+                finishPlainCompaction(pending.by, pending.before, m_contextUsed, pending.durationMs);
+            } else {
+                appendLog(u"/compact ended with no drop in the context seen"_s);
+            }
+        }
         if (const QString model = update.value(u"_meta").toObject().value(u"_claude/model").toString(); !model.isEmpty()) {
             m_claudeModel = model;
         }
@@ -3634,21 +3660,18 @@ void AgentSession::applyToolCall(const QJsonObject &update, bool isNew)
         patch.insert(u"title"_s, u"Tool call"_s);
     }
     // Claude's compaction: what it did, in a few words (instead of its rawOutput's JSON).
-    const QString toolName = toolCallName(update);
+    const QString toolName = ToolNames::toolCallName(update);
     bool compactSaid = false;
     if (toolName == u"compact"_s) {
         const QJsonObject facts = update.value(u"rawOutput").toObject();
         const bool byItself = facts.value(u"trigger").toString() == u"automatic"_s;
         if (facts.value(u"preTokens").isDouble() && facts.value(u"postTokens").isDouble()) {
             compactSaid = true;
-            const qint64 seconds = qRound64(facts.value(u"durationMs").toDouble() / 1000);
-            const QString took = seconds <= 0 ? QString()
-                : seconds < 60               ? u", in %1 s"_s.arg(seconds)
-                                             : u", in %1 min %2 s"_s.arg(seconds / 60).arg(seconds % 60);
             patch.insert(u"title"_s,
                          u"%1 the chat: %2 → %3 tokens%4"_s.arg(byItself ? u"The agent compacted"_s : u"Compacted"_s,
                                                                 tokensText(facts.value(u"preTokens").toInteger()),
-                                                                tokensText(facts.value(u"postTokens").toInteger()), took));
+                                                                tokensText(facts.value(u"postTokens").toInteger()),
+                                                                tookText(qRound64(facts.value(u"durationMs").toDouble()))));
             if (byItself && !m_replaying) {
                 m_agentCompactSeenAt = facts.value(u"preTokens").toInteger(); // its own point, for the bar
             }
@@ -3723,7 +3746,7 @@ void AgentSession::applyToolCall(const QJsonObject &update, bool isNew)
         // A progress tool (a "progress bar" mod such as godot-progress, or
         // Antigravity's update_steps): its steps become the plan, so the plan
         // strip and tab show them.
-        const auto [mcpServer, mcpTool] = splitMcpToolName(toolName);
+        const auto [mcpServer, mcpTool] = ToolNames::splitMcpToolName(toolName);
         const bool isProgress = toolName == u"progress"_s || toolName.endsWith(u"__progress"_s) || mcpTool == u"progress"_s
             || toolName == u"update_steps"_s;
         if (isProgress && update.value(u"rawInput").isObject()) {
@@ -3742,7 +3765,7 @@ void AgentSession::applyToolCall(const QJsonObject &update, bool isNew)
     }
     // Where the agent works, which the code tools follow: a command's leading
     // cd as soon as it's known, a file once its edit is done.
-    if (const QString command = toolCommandInput(update.value(u"rawInput").toObject()); !command.isEmpty()) {
+    if (const QString command = ToolNames::toolCommandInput(update.value(u"rawInput").toObject()); !command.isEmpty()) {
         workPlaces().commandRan(command);
     }
     QStringList edited;
@@ -4043,11 +4066,7 @@ void AgentSession::applyProgressCall(const QJsonObject &input)
         if (!arr.isEmpty() && arr.first().isObject()) {
             // Structured step list, as Antigravity's update_steps sends
             // ({title, status}, tried 2026-12-08).
-            m_planTitle = input.value(u"title").toString();
-            m_progressSteps.clear();
-            m_progressDone = 0;
-            m_planEntries.clear();
-            m_planMarkdown.clear();
+            QVariantList entries;
             for (const QJsonValue &v : arr) {
                 const QJsonObject step = v.toObject();
                 QString content = step.value(u"title").toString();
@@ -4060,12 +4079,19 @@ void AgentSession::applyProgressCall(const QJsonObject &input)
                 QString status = step.value(u"status").toString();
                 if (status == u"done"_s || status == u"skipped"_s) {
                     status = u"completed"_s;
-                } else if (status != u"completed"_s && status != u"in_progress"_s && status != u"failed"_s) {
+                } else if (status != u"completed"_s && status != u"in_progress"_s) {
+                    // PlanEntry.qml distinguishes completed, in_progress and
+                    // pending, so failed and unknown statuses map to pending.
                     status = u"pending"_s;
                 }
-                m_planEntries.append(QVariantMap{{u"content"_s, content}, {u"priority"_s, QString()}, {u"status"_s, status}});
+                entries.append(QVariantMap{{u"content"_s, content}, {u"priority"_s, QString()}, {u"status"_s, status}});
             }
-            if (!m_planEntries.isEmpty()) {
+            if (!entries.isEmpty()) {
+                m_planTitle = input.value(u"title").toString();
+                m_progressSteps.clear();
+                m_progressDone = 0;
+                m_planEntries = entries;
+                m_planMarkdown.clear();
                 Q_EMIT planChanged();
             }
             return;
@@ -6018,6 +6044,14 @@ void AgentSession::maybeCompact()
     m_chat->appendNotice(u"info"_s, why);
     // Sent by the app and not shown as a message: the agent's compaction shows.
     dispatchPrompt(QJsonArray{QJsonObject{{u"type"_s, u"text"_s}, {u"text"_s, text}}}, true, true);
+}
+
+void AgentSession::finishPlainCompaction(const QString &by, qint64 before, qint64 after, qint64 durationMs)
+{
+    m_chat->appendNotice(u"info"_s, u"Compacted the chat: %1 → %2 tokens%3"_s.arg(tokensText(before), tokensText(after), tookText(durationMs)));
+    m_tokenLog.recordCompaction(by, before, after, durationMs);
+    m_journalBackDue = true;
+    compactionSeen();
 }
 
 // How long before the cache would go cold the app compacts: time enough for

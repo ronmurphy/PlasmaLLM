@@ -140,12 +140,10 @@ Item {
         }
         return [
             { until: () => ready(0), then: () => {
-                check(s(0).toolCallName({_meta: {claudeCode: {toolName: "Read"}}}) === "Read"
-                      && s(0).toolCallName({name: "read_file"}) === "read_file"
-                      && s(0).toolCallName({title: "Run mcp_plasmallm_read_log"}) === ""
-                      && s(0).toolCallName({title: "Run mcp_plasmallm_read_log"}, true) === "Run mcp_plasmallm_read_log"
+                check(s(0).appToolOf({_meta: {claudeCode: {toolName: "mcp__plasmallm__read_log"}}}) === "read_log"
+                      && s(0).appToolOf({name: "mcp_plasmallm_read_log"}) === "read_log"
                       && s(0).appToolOf({title: "Run mcp_plasmallm_read_log"}) === "read_log",
-                      "toolCallName and appToolOf read Claude, Antigravity and title shapes");
+                      "appToolOf reads Claude, Antigravity and title shapes");
                 s(0).turnFinished.connect(() => root.turnsDone++);
                 s(0).activityChanged.connect(() => root.seenActivities.push([s(0).activity, s(0).activityDetail]));
                 s(0).diagnosticLog = true;
@@ -164,14 +162,14 @@ Item {
                 check(s(0).planTitle === "Build" && entries.length === 2
                       && entries[0].status === "completed" && entries[1].status === "in_progress",
                       "Antigravity progress MCP tool fills the plan");
-                s(0).sendPrompt('progress {"steps": [{"title": "Build", "status": "done"}, {"title": "Test", "status": "in_progress"}, {"title": "Skip", "status": "skipped"}, {"title": "Ship", "status": "pending"}]}', []);
+                s(0).sendPrompt('progress {"steps": [{"title": "Build", "status": "done"}, {"title": "Test", "status": "in_progress"}, {"title": "Skip", "status": "skipped"}, {"title": "Fail", "status": "failed"}]}', []);
             } },
             { until: () => root.turnsDone === 3, then: () => {
                 const entries = s(0).planEntries;
                 check(entries.length === 4 && entries[0].content === "Build" && entries[0].status === "completed"
                       && entries[1].content === "Test" && entries[1].status === "in_progress"
                       && entries[2].content === "Skip" && entries[2].status === "completed"
-                      && entries[3].content === "Ship" && entries[3].status === "pending",
+                      && entries[3].content === "Fail" && entries[3].status === "pending",
                       "Antigravity update_steps fills the plan");
                 s(0).sendPrompt("tokens 4000 2000 1 0.10", []);
             } },

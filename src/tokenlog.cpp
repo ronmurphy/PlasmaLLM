@@ -1,5 +1,5 @@
 #include "tokenlog.h"
-#include "agentsession.h"
+#include "toolnames.h"
 
 #include <QBuffer>
 #include <QDate>
@@ -154,7 +154,7 @@ void TokenLog::toolUpdate(const QJsonObject &update)
     }
     const QJsonObject meta = update.value(u"_meta").toObject();
     const QJsonObject claude = meta.value(u"claudeCode").toObject();
-    const QString name = AgentSession::toolCallName(update);
+    const QString name = ToolNames::toolCallName(update);
     // Claude's compaction: the context starts over, so what tools added
     // before it is gone from it.
     if (name == u"compact"_s) {

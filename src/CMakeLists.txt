@@ -56,6 +56,7 @@ target_sources(plasmallmbackend PRIVATE
     agentsearchanswer.cpp
     searchanswers.cpp searchanswers.h
     agenttoolrules.cpp
+    toolnames.cpp toolnames.h
     pixelpeople.cpp pixelpeople.h
     agentkeys.cpp agentkeys.h
     pixelsprites.cpp pixelsprites.h

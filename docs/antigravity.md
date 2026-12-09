@@ -45,7 +45,11 @@ Tool updates carry a top-level `name` and no `_meta.claudeCode`:
 
 - `available_commands_update` lists built-in commands (`goal`, `compact`, `schedule`, `browser`, `plan`, `grill-me`, `teamwork`, `learn`, `boost`) plus installed skills.
 - `compact` is listed with `name` and `description` and no `input` hint, so `compactOffered()` returns `true` with `takesInstructions = false` and Plasma LLM sends plain `/compact`.
-- What a live compaction (either `/compact` or automatic) emits over ACP — and whether first-message instructions survive it — has not yet been observed in live traffic.
+- **Live `/compact` observed (2026-12-08):**
+  - Sending `/compact` ran for ~33 s and returned `stopReason: "end_turn"` with no `compact` tool call and no reply text.
+  - During the `/compact` turn itself, `agy acp` sent a `usage_update` with the **summarization call's** token count (slightly higher than before, e.g. `366k → 371k`), and the `session/prompt` result carried that same `usage`.
+  - The actual post-compaction context size arrived on the **first `usage_update` of the next turn** (e.g. `371k → 38k`), before that turn's first tool call.
+  - The compaction summary truncated the first-message `<system-reminder>` block containing Plasma LLM's instructions, confirming that re-sending instructions after compaction is needed while instructions go with the first message.
 
 ## Past chats (`session/list`)
 
@@ -54,7 +58,7 @@ Tool updates carry a top-level `name` and no `_meta.claudeCode`:
 
 ## Follow-ups this points to
 
-1. **Unified tool-name helper** (`_meta.claudeCode.toolName`, else `name`, else title) used across `agenttoolrules.cpp`, `agentsession.cpp`, `agentactivity.cpp` (both `mcp__tablet__` and `mcp_tablet_`, `note_send`, `pixel_person`, readable titles), `tokenlog.cpp`, `diagnosticlog.cpp`, `SendUserFile`, and progress tools — plus reading `rawInput.CommandLine` alongside `rawInput.command`, and mapping `update_steps` into the Plan tab.
+1. **Unified tool-name helper** (`src/toolnames.*`: `_meta.claudeCode.toolName`, else `name`, else title) used across `agenttoolrules.cpp`, `agentsession.cpp`, `agentactivity.cpp`, `agentusage.cpp`, `tokenlog.cpp`, `diagnosticlog.cpp`, `SendUserFile`, and progress tools — plus reading `rawInput.CommandLine` alongside `rawInput.command`, and mapping `update_steps` into the Plan tab.
 2. **Filter `session/list` by `cwd`** when entries carry a `cwd` field, so History only shows the current folder's chats for agents that ignore `params.cwd`.
-3. **Instructions after compaction / reopened chats** and **non-Claude compaction accounting** (`m_compacting` turn completion, context drop, instructions reminder when `!m_supportsSystemPrompt`).
+3. **Non-Claude `/compact` accounting and instructions resend:** detect compaction on a context drop during `/compact` or on the next `usage_update` (as `agy acp` sends), ignore `/compact` turns with no drop, and re-send Plasma LLM's instructions once after compaction when `!m_supportsSystemPrompt`. Worth checking later: whether `_meta.antigravity.systemPrompt.append` lets Plasma LLM pass persistent system instructions at session creation so the first-message block and post-compaction resend aren't needed.
 4. **Persistent approvals** across app restarts — needs design and UI sign-off with the user first.

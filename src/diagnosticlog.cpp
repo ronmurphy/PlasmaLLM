@@ -1,5 +1,5 @@
 #include "diagnosticlog.h"
-#include "agentsession.h"
+#include "toolnames.h"
 
 #include "appstatus.h"
 
@@ -69,7 +69,7 @@ QString idKey(const QJsonValue &id)
 // execute) or title's first word as the last resort.
 QString toolName(const QJsonObject &toolCall)
 {
-    QString name = AgentSession::toolCallName(toolCall);
+    QString name = ToolNames::toolCallName(toolCall);
     if (name.isEmpty()) {
         name = toolCall.value(u"kind").toString();
     }
@@ -466,7 +466,7 @@ void DiagnosticLog::sessionUpdate(const QJsonObject &update)
     const bool done = status == u"completed"_s || status == u"failed"_s;
     // Claude's adapter sends a command in an update after the tool_call,
     // sometimes twice: counted once.
-    if (const QString command = AgentSession::toolCommandInput(update.value(u"rawInput"_s).toObject());
+    if (const QString command = ToolNames::toolCommandInput(update.value(u"rawInput"_s).toObject());
         !command.isEmpty() && !m_commandCalls.contains(id)) {
         m_commandCalls.insert(id);
         ++m_commandLines;

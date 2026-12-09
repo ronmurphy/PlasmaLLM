@@ -1182,6 +1182,9 @@ void PhoneHost::onRequest(QWebSocket *socket, const QJsonValue &id, const QStrin
                     }
                     filtered.append(entry);
                 }
+                // Filtering can leave a page empty while nextCursor is still
+                // set; devices may need to request the next page to find this
+                // folder's chats.
                 page.insert(u"sessions"_s, filtered);
                 sendResult(guard, id, page);
             },
