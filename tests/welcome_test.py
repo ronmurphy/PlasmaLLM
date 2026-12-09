@@ -176,7 +176,9 @@ def first_run(stage, alpha, log):
 
     sent = instructions(opened["sessionId"])
     check(len(sent) == 1 and "You are running inside Plasma LLM" in sent[0] and "TASKLIST.md" in sent[0]
-          and sent[0].rstrip().endswith("</system-reminder>"), "it got them once, the guide and the to-do list, in a reminder block",
+          and "Tools of Plasma LLM, the desktop app the user is chatting with you in." in sent[0]
+          and sent[0].rstrip().endswith("</system-reminder>"),
+          "it got them once, the guide, to-do list and tool instructions, in a reminder block",
           [s[:200] for s in sent])
     check(not instructions(sid), "an agent that takes systemPrompt doesn't")
     said, _ = history(phone, opened["sessionId"], alpha)

@@ -1540,6 +1540,22 @@ bool AgentSession::sameFolder(const QString &a, const QString &b)
     return !canonA.isEmpty() && canonA == canonB;
 }
 
+QString AgentSession::inChatInstructionsText() const
+{
+    QString text = systemPromptText();
+    // Agents without ACP systemPrompt (like Antigravity) also don't surface MCP
+    // server instructions in the prompt, so include the plasmallm tool guide.
+    if (m_toolServer && !m_toolServer->url().isEmpty()) {
+        if (const QString tools = m_toolServer->instructions().trimmed(); !tools.isEmpty()) {
+            text += u"\n\n"_s + tools;
+        }
+    }
+    // In a reminder block, which replays drop (cleanReplayedUserText); one
+    // inside the text mustn't end it early.
+    text.replace(u"</system-reminder>"_s, u"</system_reminder>"_s);
+    return text;
+}
+
 QString AgentSession::firstMessageInstructions(const QJsonArray &blocks) const
 {
     // Agents that take ACP's systemPrompt have them already. Only once, with
@@ -1552,11 +1568,7 @@ QString AgentSession::firstMessageInstructions(const QJsonArray &blocks) const
     if (first.value(u"type").toString() == u"text"_s && first.value(u"text").toString().trimmed().startsWith(u'/')) {
         return {};
     }
-    // In a reminder block, which replays drop (cleanReplayedUserText); one
-    // inside the text mustn't end it early.
-    QString text = systemPromptText();
-    text.replace(u"</system-reminder>"_s, u"</system_reminder>"_s);
-    return FirstMessageInstructionsMark + u"\n\n"_s + text + u"\n</system-reminder>"_s;
+    return FirstMessageInstructionsMark + u"\n\n"_s + inChatInstructionsText() + u"\n</system-reminder>"_s;
 }
 
 QString AgentSession::instructionsAfterCompaction(const QJsonArray &blocks) const
@@ -1568,9 +1580,7 @@ QString AgentSession::instructionsAfterCompaction(const QJsonArray &blocks) cons
     if (first.value(u"type").toString() == u"text"_s && first.value(u"text").toString().trimmed().startsWith(u'/')) {
         return {};
     }
-    QString text = systemPromptText();
-    text.replace(u"</system-reminder>"_s, u"</system_reminder>"_s);
-    return CompactedInstructionsMark + u"\n\n"_s + text + u"\n</system-reminder>"_s;
+    return CompactedInstructionsMark + u"\n\n"_s + inChatInstructionsText() + u"\n</system-reminder>"_s;
 }
 
 void AgentSession::applySessionSetup(const QJsonObject &result)

@@ -426,8 +426,9 @@ def plain_usage_run(stage, zeta, log):
     reminders = [u["content"]["text"] for u in updates
                  if u.get("sessionUpdate") == "user_message_chunk"
                  and "You are running inside Plasma LLM" in u["content"].get("text", "")]
-    check(len(reminders) == 2 and "repeated after the compaction" in reminders[1],
-          "agent without systemPrompt gets instructions again once after compaction", [r[:120] for r in reminders])
+    check(len(reminders) == 2 and "repeated after the compaction" in reminders[1]
+          and all("Tools of Plasma LLM, the desktop app the user is chatting with you in." in r for r in reminders),
+          "agent without systemPrompt gets instructions and tool guide again once after compaction", [r[:120] for r in reminders])
     check("repeated after the compaction" not in transcript(log),
           "repeated instructions stay hidden from the chat")
     phone.close()

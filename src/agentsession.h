@@ -960,6 +960,7 @@ public:
     static QString sharedToolsPath();
     static void ensureSharedTools();
 private:
+    QString inChatInstructionsText() const;
     QString firstMessageInstructions(const QJsonArray &blocks) const;
     QString instructionsAfterCompaction(const QJsonArray &blocks) const;
     static QString everyAgentInstructionsPath();
