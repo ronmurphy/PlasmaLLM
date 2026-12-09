@@ -175,13 +175,15 @@ QString mcpBridgePath()
 
 // The app's instructions (systemPromptText) for an agent that takes no
 // systemPrompt (Antigravity's `agy acp`): sent with a chat's first message
-// instead, which the chat and devices show without them.
+// and again after a compaction, which the chat and devices show without them.
+const QString InstructionsMarkPrefix = u"<system-reminder>\nPlasma LLM's instructions for this chat"_s;
+
 const QString FirstMessageInstructionsMark =
-    u"<system-reminder>\nPlasma LLM's instructions for this chat. This agent takes no system prompt from Plasma LLM, so they "
+    InstructionsMarkPrefix + u". This agent takes no system prompt from Plasma LLM, so they "
     "come with the chat's first message; the user doesn't see them."_s;
 
 const QString CompactedInstructionsMark =
-    u"<system-reminder>\nPlasma LLM's instructions for this chat, repeated after the compaction (this agent takes no system "
+    InstructionsMarkPrefix + u", repeated after the compaction (this agent takes no system "
     "prompt from Plasma LLM; the user doesn't see them)."_s;
 
 // The app's own "Always allow" for an agent whose requests have none
@@ -3396,8 +3398,8 @@ void AgentSession::handleSessionUpdate(const QJsonObject &params)
             if (steered) {
                 m_chat->markLastSteered();
             }
-        } else if (!update.value(u"content").toObject().value(u"text").toString().startsWith(FirstMessageInstructionsMark)) {
-            // (An agent echoing our first message keeps the instructions out of the chat.)
+        } else if (!update.value(u"content").toObject().value(u"text").toString().startsWith(InstructionsMarkPrefix)) {
+            // (An agent echoing our prompt keeps any instructions block out of the chat.)
             appendContentChunk(u"user"_s, update.value(u"content").toObject(), true, update.value(u"messageId").toString());
         }
     } else if (type == u"tool_call"_s) {
