@@ -113,6 +113,76 @@ QString AgentSession::appToolOf(const QJsonObject &toolCall)
     return server == u"plasmallm"_s && validTool.match(tool).hasMatch() ? tool : QString();
 }
 
+std::pair<QString, QString> AgentSession::ownMcpToolOf(const QJsonObject &toolCall) const
+{
+    const QJsonObject claude = toolCall.value(u"_meta").toObject().value(u"claudeCode").toObject();
+    const QString serverMeta = claude.value(u"mcpServer").toObject().value(u"name").toString();
+    QStringList servers;
+    if (m_toolServer && !m_toolServer->url().isEmpty()) {
+        servers.append(u"plasmallm"_s);
+    }
+    if (m_tabletListed) {
+        servers.append(u"tablet"_s);
+    }
+    for (const QString &kind : m_appsListed) {
+        if (!kind.isEmpty() && !servers.contains(kind)) {
+            servers.append(kind);
+        }
+    }
+    // Longest server name first so a single-underscore app kind with "_"
+    // (protocol 34) isn't split at an earlier underscore.
+    std::sort(servers.begin(), servers.end(), [](const QString &a, const QString &b) {
+        return a.size() > b.size();
+    });
+    const QString name = ToolNames::toolCallName(toolCall, true);
+    static const QRegularExpression validTool(u"^[A-Za-z0-9_]+$"_s);
+    for (const QString &server : servers) {
+        if (!serverMeta.isEmpty() && serverMeta != server) {
+            continue;
+        }
+        for (const QString &prefix : {QString(u"mcp__"_s + server + u"__"_s), QString(u"mcp_"_s + server + u"_"_s)}) {
+            if (name.startsWith(prefix)) {
+                const QString tool = name.mid(prefix.size());
+                if (validTool.match(tool).hasMatch()) {
+                    return {server, tool};
+                }
+            }
+        }
+    }
+    return {};
+}
+
+bool AgentSession::autoAllowedInAutoMode(const QJsonObject &toolCall, QString *serverOut) const
+{
+    if (effectiveModeId() != u"auto"_s) {
+        return false;
+    }
+    const auto [server, tool] = ownMcpToolOf(toolCall);
+    if (server.isEmpty()) {
+        return false;
+    }
+    if (server == u"plasmallm"_s) {
+        if (tool == u"restart_app"_s) {
+            return false; // drops phones: the user agrees each time
+        }
+        if (tool == u"terminal_send"_s) {
+            QJsonObject input = toolCall.value(u"rawInput").toObject();
+            if (input.isEmpty()) {
+                input = toolCall.value(u"args").toObject();
+            }
+            const QString terminal = input.value(u"terminal").toString();
+            const bool ownTerminal = terminal == u"own"_s || (terminal.isEmpty() && effectiveAgentTerminal() == u"own"_s);
+            if (!ownTerminal) {
+                return false; // typing in the user's own terminal still asks
+            }
+        }
+    }
+    if (serverOut) {
+        *serverOut = server;
+    }
+    return true;
+}
+
 QString AgentSession::toolInstructions(const QJsonArray &tools)
 {
     QSet<QString> offered;

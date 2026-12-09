@@ -237,7 +237,8 @@ def fresh_options():
 
 MODES = {"currentModeId": os.environ.get("MOCK_MODE", "default"), "availableModes": [
     {"id": "default", "name": "Manual"}, {"id": "acceptEdits", "name": "Accept edits"},
-    {"id": "plan", "name": "Plan"}, {"id": "bypassPermissions", "name": "Bypass permissions"}]}
+    {"id": "plan", "name": "Plan"}, {"id": "bypassPermissions", "name": "Bypass permissions"}]
+    + ([{"id": "auto", "name": "Auto"}] if ANTIGRAVITY_TOOLS else [])}
 
 COMMANDS = [
     {"name": "review", "description": "Review the current changes"},
@@ -533,7 +534,7 @@ def run_prompt(msg):
         chunk(sid, "agent_message_chunk", "Done.")
         return finish(sid, session, "end_turn")
 
-    if "restart_app" in text and not text.startswith("tool "):
+    if "restart_app" in text and not text.startswith("tool ") and not text.startswith("ask-mcp"):
         chunk(sid, "agent_message_chunk", "Back after the restart.")
         return finish(sid, session, "end_turn")
 
@@ -554,6 +555,32 @@ def run_prompt(msg):
         allowed = perm.get("result", {}).get("outcome", {}).get("optionId", "").startswith("allow")
         update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": t(1), "status": "completed" if allowed else "failed"})
         chunk(sid, "agent_message_chunk", "Edited app.min.js." if allowed else "Left app.min.js alone.")
+        return finish(sid, session, "end_turn")
+
+    # "ask-mcp <name> [rawInputJson]" / "ask-mcp-always <name> [rawInputJson]":
+    # one MCP permission request (Allow/Deny only, or with allow_always), for testing
+    # auto-mode and persistent-allow rules.
+    if text.startswith("ask-mcp ") or text.startswith("ask-mcp-always "):
+        with_always = text.startswith("ask-mcp-always ")
+        rest = text.split(" ", 1)[1].strip()
+        name, _, raw = rest.partition(" ")
+        raw_input = json.loads(raw) if raw.strip() else {}
+        opts = [{"optionId": "allow", "name": "Allow", "kind": "allow_once"}]
+        if with_always:
+            opts.append({"optionId": "allow_always", "name": "Always allow", "kind": "allow_always"})
+        opts.append({"optionId": "deny", "name": "Deny", "kind": "reject_once"})
+        update(sid, {"sessionUpdate": "tool_call", "toolCallId": t(1), "name": name, "title": "Run " + name,
+                     "kind": "other", "status": "pending", "rawInput": raw_input})
+        perm = request("session/request_permission", {
+            "sessionId": sid,
+            "toolCall": {"sessionUpdate": "tool_call", "toolCallId": t(1), "name": name,
+                         "status": "pending", "kind": "other", "title": "Run " + name, "rawInput": raw_input},
+            "options": opts,
+        })
+        chosen = perm.get("result", {}).get("outcome", {}).get("optionId", "cancelled")
+        update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": t(1),
+                     "status": "completed" if chosen.startswith("allow") else "failed"})
+        chunk(sid, "agent_message_chunk", "Permission: " + chosen + ".")
         return finish(sid, session, "end_turn")
 
     # "ask-like-antigravity": an MCP tool's approval as Antigravity asks (Allow and Deny only),

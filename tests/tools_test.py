@@ -42,6 +42,7 @@ Item {
     property int stepIndex: 0
     property int turnsDone: 0
     property var seenActivities: []
+    property string lastPermKey: ""
 
     function check(ok, what) { console.log("CHECK " + (ok ? "ok" : "FAIL") + " " + what); }
     function s(i) { return win.tabList[i].session; }
@@ -145,6 +146,7 @@ Item {
                       && s(0).appToolOf({title: "Run mcp_plasmallm_read_log"}) === "read_log",
                       "appToolOf reads Claude, Antigravity and title shapes");
                 s(0).turnFinished.connect(() => root.turnsDone++);
+                s(0).permissionRequested.connect((key, title) => { root.lastPermKey = key; });
                 s(0).activityChanged.connect(() => root.seenActivities.push([s(0).activity, s(0).activityDetail]));
                 s(0).diagnosticLog = true;
                 console.log("DIAGPATH " + s(0).diagnosticLogPath);
@@ -188,6 +190,57 @@ Item {
                 const m = transcript.match(/matching log lines[^\n]*[\s\S]*$/);
                 check(m !== null && m[0].indexOf("mcp_plasmallm_read_log") < 0,
                       "read_log filters out Antigravity's own mcp_plasmallm_read_log lines");
+                // Auto mode: without allow_always, plasmallm tools auto-allow except
+                // restart_app and terminal_send into the user's terminal; other servers
+                // and agents with allow_always still ask.
+                s(0).setMode("auto");
+            } },
+            { until: () => s(0).currentModeId === "auto", then: () => {
+                s(0).sendPrompt('ask-mcp mcp_plasmallm_note_send {"to": "all", "text": "hi"}', []);
+            } },
+            { until: () => root.turnsDone === 7, then: () => {
+                check(s(0).pendingPermissionCount === 0 && s(0).chat.transcript().indexOf("Permission: allow.") >= 0,
+                      "auto mode auto-allows plasmallm note_send when agent has no allow_always");
+                s(0).sendPrompt('ask-mcp mcp_plasmallm_terminal_send {"terminal": "own", "text": "ls\\n"}', []);
+            } },
+            { until: () => root.turnsDone === 8, then: () => {
+                check(s(0).pendingPermissionCount === 0,
+                      "auto mode auto-allows terminal_send into agent's own terminal");
+                s(0).sendPrompt('ask-mcp mcp_plasmallm_terminal_send {"terminal": "yours", "text": "ls\\n"}', []);
+            } },
+            { until: () => s(0).pendingPermissionCount === 1, then: () => {
+                check(true, "auto mode still asks for terminal_send into the user's own terminal");
+                s(0).respondPermission(root.lastPermKey, "deny");
+            } },
+            { until: () => root.turnsDone === 9, then: () => {
+                s(0).sendPrompt('ask-mcp mcp_plasmallm_terminal_send {"text": "ls\\n"}', []);
+            } },
+            { until: () => s(0).pendingPermissionCount === 1, then: () => {
+                check(true, "auto mode still asks for terminal_send before user chose own terminal");
+                s(0).respondPermission(root.lastPermKey, "deny");
+            } },
+            { until: () => root.turnsDone === 10, then: () => {
+                s(0).sendPrompt('ask-mcp mcp_plasmallm_restart_app {}', []);
+            } },
+            { until: () => s(0).pendingPermissionCount === 1, then: () => {
+                check(true, "auto mode still asks for restart_app");
+                s(0).respondPermission(root.lastPermKey, "deny");
+            } },
+            { until: () => root.turnsDone === 11, then: () => {
+                s(0).sendPrompt('ask-mcp mcp_other_server_run {}', []);
+            } },
+            { until: () => s(0).pendingPermissionCount === 1, then: () => {
+                check(true, "auto mode never auto-allows another MCP server's tool");
+                s(0).respondPermission(root.lastPermKey, "deny");
+            } },
+            { until: () => root.turnsDone === 12, then: () => {
+                s(0).sendPrompt('ask-mcp-always mcp_plasmallm_note_send {"to": "all", "text": "hi"}', []);
+            } },
+            { until: () => s(0).pendingPermissionCount === 1, then: () => {
+                check(true, "auto mode leaves agents that offer allow_always unchanged");
+                s(0).respondPermission(root.lastPermKey, "deny");
+            } },
+            { until: () => root.turnsDone === 13, then: () => {
                 Qt.quit();
             } },
         ];
@@ -268,7 +321,7 @@ def main():
         run("the usual tools", {})
         run("with the test window's ui_* tools and a language server", {"PLASMALLM_UI_TOOLS": "1", **LSP})
         run("Claude asking before each tool", {"MOCK_ASK_APP_TOOLS": "1", **LSP}, "asking()", 7)
-        work, text = run("Antigravity tool names", {"MOCK_ASK_APP_TOOLS": "1"}, "antigravity()", 9,
+        work, text = run("Antigravity tool names", {"MOCK_ASK_APP_TOOLS": "1"}, "antigravity()", 16,
                          agent_args="--no-http-mcp --no-system-prompt --antigravity-tools")
         check_antigravity_logs(work, text)
     except (AssertionError, subprocess.TimeoutExpired) as e:

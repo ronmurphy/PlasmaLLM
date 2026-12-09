@@ -3819,6 +3819,21 @@ void AgentSession::applyToolCall(const QJsonObject &update, bool isNew)
     searchAnswerToolUpdate(id, update, status, edited);
 }
 
+QString AgentSession::effectiveModeId() const
+{
+    for (const QJsonValue &v : m_configOptionsJson) {
+        const QJsonObject o = v.toObject();
+        if ((o.value(u"category").toString() == u"mode"_s || o.value(u"id").toString() == u"mode"_s)
+            && o.value(u"type").toString() == u"select"_s) {
+            const QString value = o.value(u"currentValue").toString();
+            if (!value.isEmpty()) {
+                return value;
+            }
+        }
+    }
+    return m_currentModeId;
+}
+
 void AgentSession::handlePermissionRequest(const QJsonValue &id, const QJsonObject &params)
 {
     const QJsonObject toolCall = params.value(u"toolCall").toObject();
@@ -3872,6 +3887,14 @@ void AgentSession::handlePermissionRequest(const QJsonValue &id, const QJsonObje
     if (const QString group = toolGroup(appToolOf(toolCall)); !allowOnce.isEmpty() && (group == u"read"_s || group == u"seen"_s)) {
         m_peer->sendResult(id, QJsonObject{{u"outcome"_s, QJsonObject{{u"outcome"_s, u"selected"_s}, {u"optionId"_s, allowOnce}}}});
         appendLog(u"Allowed without asking (the app's own tool, %1): %2"_s.arg(group == u"read"_s ? u"changes nothing"_s : u"seen in the app"_s, title));
+        return;
+    }
+    // In an agent's `auto` mode without its own allow_always (Antigravity's
+    // autoReview escalates every MCP call), auto-allow the app's own MCP
+    // servers except restart_app and terminal_send into the user's terminal.
+    if (QString server; !agentAlways && !allowOnce.isEmpty() && autoAllowedInAutoMode(toolCall, &server)) {
+        m_peer->sendResult(id, QJsonObject{{u"outcome"_s, QJsonObject{{u"outcome"_s, u"selected"_s}, {u"optionId"_s, allowOnce}}}});
+        appendLog(u"Allowed without asking (auto mode, %1 tool): %2"_s.arg(server == u"plasmallm"_s ? u"the app's own"_s : server, title));
         return;
     }
     const ChatAllowRule rule = agentAlways || allowOnce.isEmpty() || sessionId.isEmpty() ? ChatAllowRule{} : chatAllowRule(toolCall, kind);

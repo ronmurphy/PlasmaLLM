@@ -1034,6 +1034,14 @@ private:
     void updateAgentTools();
     // The tool server's instructions, naming only the tools offered.
     static QString toolInstructions(const QJsonArray &tools);
+    // Current permission mode id from configOptions ("mode") or legacy modes.
+    QString effectiveModeId() const;
+    // {server, tool} if `toolCall` belongs to one of this session's own MCP
+    // servers (plasmallm, tablet, or a listed device app), else empty.
+    std::pair<QString, QString> ownMcpToolOf(const QJsonObject &toolCall) const;
+    // Whether an escalated MCP call is auto-allowed in agent `auto` mode
+    // (agents without allow_always only; restart_app and user's terminal ask).
+    bool autoAllowedInAutoMode(const QJsonObject &toolCall, QString *serverOut = nullptr) const;
     void handleToolCall(int callId, const QString &tool, const QJsonObject &arguments);
     void replyScreenshot(int callId, const QImage &image, const QString &error, const QString &target, int maxSide);
     // The agent's test window (ui_* tools, agenttestwindow.h): offered when the
