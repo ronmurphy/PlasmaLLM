@@ -201,62 +201,88 @@ Item {
                 const m = transcript.match(/matching log lines[^\n]*[\s\S]*$/);
                 check(m !== null && m[0].indexOf("mcp_plasmallm_read_log") < 0,
                       "read_log filters out Antigravity's own mcp_plasmallm_read_log lines");
-                // Auto mode: without allow_always, plasmallm tools auto-allow except
-                // restart_app and terminal_send into the user's terminal; other servers
-                // and agents with allow_always still ask.
-                s(0).setMode("auto");
+                // Auto mode via configOptions: without allow_always, auto allows
+                // note_send (including title-only "Run mcp_...") while still asking
+                // for spoofed prefixes, other "asks" tools (terminal_send,
+                // terminal_preference, extra_paths, restart_app), other servers,
+                // and agents with allow_always.
+                s(0).setConfigOption("mode", "auto");
             } },
-            { until: () => s(0).currentModeId === "auto", then: () => {
+            { until: () => s(0).configOptions.some(o => o.id === "mode" && o.currentValue === "auto"), then: () => {
                 s(0).sendPrompt('ask-mcp mcp_plasmallm_note_send {"to": "all", "text": "hi"}', []);
             } },
             { until: () => root.turnsDone === 7, then: () => {
                 check(s(0).pendingPermissionCount === 0 && s(0).chat.transcript().indexOf("Permission: allow.") >= 0,
                       "auto mode auto-allows plasmallm note_send when agent has no allow_always");
-                s(0).sendPrompt('ask-mcp mcp_plasmallm_terminal_send {"terminal": "own", "text": "ls\\n"}', []);
+                s(0).sendPrompt("ask-mcp-title Run mcp_plasmallm_note_send", []);
             } },
             { until: () => root.turnsDone === 8, then: () => {
                 check(s(0).pendingPermissionCount === 0,
-                      "auto mode auto-allows terminal_send into agent's own terminal");
-                s(0).sendPrompt('ask-mcp mcp_plasmallm_terminal_send {"terminal": "yours", "text": "ls\\n"}', []);
+                      "auto mode auto-allows title-only Run mcp_plasmallm_note_send");
+                s(0).sendPrompt("ask-mcp mcp_plasmallm_evil_do_anything {}", []);
             } },
             { until: () => s(0).pendingPermissionCount === 1, then: () => {
-                check(true, "auto mode still asks for terminal_send into the user's own terminal");
+                check(true, "auto mode refuses a spoofed mcp_plasmallm_* tool not in the real list");
                 s(0).respondPermission(root.lastPermKey, "deny");
             } },
             { until: () => root.turnsDone === 9, then: () => {
-                s(0).sendPrompt('ask-mcp mcp_plasmallm_terminal_send {"text": "ls\\n"}', []);
+                s(0).sendPrompt('ask-mcp mcp_plasmallm_terminal_send {"terminal": "own", "text": "ls\\n"}', []);
             } },
             { until: () => s(0).pendingPermissionCount === 1, then: () => {
-                check(true, "auto mode still asks for terminal_send before user chose own terminal");
+                check(true, "auto mode still asks for terminal_send even into agent's own terminal");
                 s(0).respondPermission(root.lastPermKey, "deny");
             } },
             { until: () => root.turnsDone === 10, then: () => {
+                s(0).sendPrompt('ask-mcp mcp_plasmallm_terminal_preference {"choice": "own"}', []);
+            } },
+            { until: () => s(0).pendingPermissionCount === 1, then: () => {
+                check(true, "auto mode still asks for terminal_preference");
+                s(0).respondPermission(root.lastPermKey, "deny");
+            } },
+            { until: () => root.turnsDone === 11, then: () => {
+                s(0).sendPrompt('ask-mcp mcp_plasmallm_extra_paths {"add": "/tmp"}', []);
+            } },
+            { until: () => s(0).pendingPermissionCount === 1, then: () => {
+                check(true, "auto mode still asks for extra_paths");
+                s(0).respondPermission(root.lastPermKey, "deny");
+            } },
+            { until: () => root.turnsDone === 12, then: () => {
                 s(0).sendPrompt('ask-mcp mcp_plasmallm_restart_app {}', []);
             } },
             { until: () => s(0).pendingPermissionCount === 1, then: () => {
                 check(true, "auto mode still asks for restart_app");
+                // Unknown synthetic plasmallm-allow-* option must be ignored, leaving the permission pending.
+                s(0).respondPermission(root.lastPermKey, "plasmallm-allow-bogus");
+                check(s(0).pendingPermissionCount === 1, "unknown plasmallm-allow-* option is ignored and not sent to agent");
                 s(0).respondPermission(root.lastPermKey, "deny");
             } },
-            { until: () => root.turnsDone === 11, then: () => {
+            { until: () => root.turnsDone === 13, then: () => {
                 s(0).sendPrompt('ask-mcp mcp_other_server_run {}', []);
             } },
             { until: () => s(0).pendingPermissionCount === 1, then: () => {
                 check(true, "auto mode never auto-allows another MCP server's tool");
                 s(0).respondPermission(root.lastPermKey, "deny");
             } },
-            { until: () => root.turnsDone === 12, then: () => {
+            { until: () => root.turnsDone === 14, then: () => {
                 s(0).sendPrompt('ask-mcp-always mcp_plasmallm_note_send {"to": "all", "text": "hi"}', []);
             } },
             { until: () => s(0).pendingPermissionCount === 1, then: () => {
                 check(true, "auto mode leaves agents that offer allow_always unchanged");
                 s(0).respondPermission(root.lastPermKey, "deny");
             } },
-            { until: () => root.turnsDone === 13, then: () => {
-                // Switch back to default mode and test Design D: one "Always allow X ▾"
-                // menu button, side-by-side pending resolution, and removing a saved project rule.
+            { until: () => root.turnsDone === 15, then: () => {
+                // Switch away from auto with a lone current_mode_update (no config_option_update):
+                // configOptions mode must stay in sync so auto-allow stops immediately.
                 s(0).setMode("default");
             } },
-            { until: () => s(0).currentModeId === "default", then: () => {
+            { until: () => s(0).configOptions.some(o => o.id === "mode" && o.currentValue === "default"), then: () => {
+                s(0).sendPrompt('ask-mcp mcp_plasmallm_note_send {"to": "all", "text": "hi"}', []);
+            } },
+            { until: () => s(0).pendingPermissionCount === 1, then: () => {
+                check(true, "lone current_mode_update away from auto stops auto-allowing");
+                s(0).respondPermission(root.lastPermKey, "deny");
+            } },
+            { until: () => root.turnsDone === 16, then: () => {
                 root.permKeys = [];
                 s(0).sendPrompt("ask-mcp-pair mcp_other_server_run", []);
             } },
@@ -268,7 +294,7 @@ Item {
                 // Answering the first waiting request with in-project resolves both side-by-side requests.
                 s(0).respondPermission(root.permKeys[0], "plasmallm-allow-in-project");
             } },
-            { until: () => root.turnsDone === 14, then: () => {
+            { until: () => root.turnsDone === 17, then: () => {
                 const rules = allowRules.rulesForProject(s(0).projectDir, s(0).agentId);
                 check(s(0).pendingPermissionCount === 0 && s(0).chat.transcript().indexOf("Permissions: allow, allow.") >= 0
                       && rules.length === 1 && rules[0].label === "mcp_other_server_run",
@@ -282,7 +308,25 @@ Item {
                 check(true, "after removing the project rule, the tool asks again");
                 s(0).respondPermission(root.lastPermKey, "deny");
             } },
-            { until: () => root.turnsDone === 15, then: () => {
+            { until: () => root.turnsDone === 18, then: () => {
+                // Command rules key on rawInput.CommandLine, not a truncated title.
+                s(0).sendPrompt("ask-cmd Run git...|git status --short", []);
+            } },
+            { until: () => s(0).pendingPermissionCount === 1, then: () => {
+                s(0).respondPermission(root.lastPermKey, "plasmallm-allow-in-project");
+            } },
+            { until: () => root.turnsDone === 19, then: () => {
+                s(0).sendPrompt("ask-cmd Run git...|git status --porcelain", []);
+            } },
+            { until: () => s(0).pendingPermissionCount === 1, then: () => {
+                check(true, "different CommandLine with same truncated title still asks");
+                s(0).respondPermission(root.lastPermKey, "deny");
+            } },
+            { until: () => root.turnsDone === 20, then: () => {
+                s(0).sendPrompt("ask-cmd Run git...|git status --short", []);
+            } },
+            { until: () => root.turnsDone === 21, then: () => {
+                check(s(0).pendingPermissionCount === 0, "exact same CommandLine auto-allows from saved rule");
                 Qt.quit();
             } },
         ];
@@ -346,7 +390,7 @@ def check_antigravity_logs(work, text):
     summary = open(summary_path).read() if os.path.exists(summary_path) else ""
     check("read_file" in summary and "run_command" in summary and "mcp_plasmallm_screenshot" in summary,
           "diagnostic log summary names Antigravity tools", summary)
-    check("git 1" in summary and "grep 1" in summary and "make 1" in summary,
+    check("git 4" in summary and "grep 1" in summary and "make 1" in summary,
           "diagnostic log summary counts programs from rawInput.CommandLine", summary)
 
 
@@ -363,7 +407,7 @@ def main():
         run("the usual tools", {})
         run("with the test window's ui_* tools and a language server", {"PLASMALLM_UI_TOOLS": "1", **LSP})
         run("Claude asking before each tool", {"MOCK_ASK_APP_TOOLS": "1", **LSP}, "asking()", 7)
-        work, text = run("Antigravity tool names", {"MOCK_ASK_APP_TOOLS": "1"}, "antigravity()", 20,
+        work, text = run("Antigravity tool names", {"MOCK_ASK_APP_TOOLS": "1"}, "antigravity()", 25,
                          agent_args="--no-http-mcp --no-system-prompt --antigravity-tools")
         check_antigravity_logs(work, text)
     except (AssertionError, subprocess.TimeoutExpired) as e:

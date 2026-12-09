@@ -1,12 +1,14 @@
 #include "allowrules.h"
 
 #include <QDate>
+#include <QDebug>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QJsonParseError>
 #include <QSaveFile>
 #include <QStandardPaths>
 
@@ -48,11 +50,29 @@ QString fallbackLabel(const QString &key)
 
 QJsonObject loadRoot()
 {
-    QFile file(AllowRules::filePath());
+    const QString path = AllowRules::filePath();
+    QFile file(path);
     if (!file.open(QIODevice::ReadOnly)) {
         return {};
     }
-    return QJsonDocument::fromJson(file.readAll()).object();
+    const QByteArray bytes = file.readAll();
+    file.close();
+    QJsonParseError error;
+    const QJsonDocument doc = QJsonDocument::fromJson(bytes, &error);
+    if (error.error != QJsonParseError::NoError || !doc.isObject()) {
+        // Keep the unreadable file aside rather than silently overwriting it.
+        const QString badPath = path + u".bad"_s;
+        QFile::remove(badPath);
+        if (QFile::rename(path, badPath)) {
+            qWarning().noquote() << u"allow-rules.json could not be read (%1); moved to %2"_s.arg(
+                error.error != QJsonParseError::NoError ? error.errorString() : u"expected a JSON object"_s, badPath);
+        } else {
+            qWarning().noquote() << u"allow-rules.json could not be read (%1); could not move to %2"_s.arg(
+                error.error != QJsonParseError::NoError ? error.errorString() : u"expected a JSON object"_s, badPath);
+        }
+        return {};
+    }
+    return doc.object();
 }
 
 bool pruneExpiredChats(QJsonObject &root)
@@ -77,17 +97,24 @@ bool pruneExpiredChats(QJsonObject &root)
     return pruned;
 }
 
-void saveRoot(QJsonObject root)
+bool saveRoot(QJsonObject root)
 {
     pruneExpiredChats(root);
     const QString path = AllowRules::filePath();
     QDir().mkpath(QFileInfo(path).absolutePath());
     QSaveFile file(path);
     if (!file.open(QIODevice::WriteOnly)) {
-        return;
+        qWarning().noquote() << u"Could not open %1 for writing: %2"_s.arg(path, file.errorString());
+        return false;
     }
+    file.setPermissions(QFile::ReadOwner | QFile::WriteOwner); // saved commands can hold secrets
     file.write(QJsonDocument(root).toJson(QJsonDocument::Indented));
-    file.commit();
+    if (!file.commit()) {
+        qWarning().noquote() << u"Could not save %1: %2"_s.arg(path, file.errorString());
+        return false;
+    }
+    QFile::setPermissions(path, QFile::ReadOwner | QFile::WriteOwner);
+    return true;
 }
 
 bool arrayHasKey(const QJsonArray &rules, const QString &key)
@@ -226,8 +253,9 @@ void AllowRules::addChatRule(const QString &sessionId, const QString &key, const
     chat.insert(u"rules"_s, upsertRule(chat.value(u"rules").toArray(), key, label));
     chats.insert(sessionId, chat);
     root.insert(u"chats"_s, chats);
-    saveRoot(root);
-    Q_EMIT notifier()->changed();
+    if (saveRoot(root)) {
+        Q_EMIT notifier()->changed();
+    }
 }
 
 void AllowRules::addProjectRule(const QString &folder, const QString &agentId, const QString &key, const QString &label)
@@ -256,8 +284,9 @@ void AllowRules::addProjectRule(const QString &folder, const QString &agentId, c
                                     {u"rules"_s, upsertRule({}, key, label)}});
     }
     root.insert(u"projects"_s, projects);
-    saveRoot(root);
-    Q_EMIT notifier()->changed();
+    if (saveRoot(root)) {
+        Q_EMIT notifier()->changed();
+    }
 }
 
 void AllowRules::removeChatRule(const QString &sessionId, const QString &key)
@@ -276,8 +305,9 @@ void AllowRules::removeChatRule(const QString &sessionId, const QString &key)
         chats.insert(sessionId, chat);
     }
     root.insert(u"chats"_s, chats);
-    saveRoot(root);
-    Q_EMIT notifier()->changed();
+    if (saveRoot(root)) {
+        Q_EMIT notifier()->changed();
+    }
 }
 
 void AllowRules::removeProjectRule(const QString &folder, const QString &agentId, const QString &key)
@@ -301,8 +331,9 @@ void AllowRules::removeProjectRule(const QString &folder, const QString &agentId
         }
     }
     root.insert(u"projects"_s, projects);
-    saveRoot(root);
-    Q_EMIT notifier()->changed();
+    if (saveRoot(root)) {
+        Q_EMIT notifier()->changed();
+    }
 }
 
 QVariantList AllowRules::projectRules() const

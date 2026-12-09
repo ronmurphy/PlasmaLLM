@@ -93,7 +93,7 @@ QStringList measuredLines(const QList<QJsonObject> &lines, const TokenLog::Tools
                 ++uncosted; // the first turn of a reopened chat
             }
             input += line.value(u"input").toInteger();
-            output += line.value(u"output").toInteger();
+            output += line.value(u"output").toInteger() + line.value(u"thought").toInteger();
             read += line.value(u"cacheRead").toInteger();
             written += line.value(u"cacheWrite").toInteger();
         }

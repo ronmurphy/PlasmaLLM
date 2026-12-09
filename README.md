@@ -769,9 +769,17 @@ person, its test window), as Kognit does; the rest (note_send, restart_app,
 the terminal's, extra_paths) are asked as usual, and "Always allow" stops
 that. The groups are in `src/agenttoolrules.cpp`. An agent whose
 approvals have no "Always allow" (Antigravity's offer only Allow and Deny)
-gets the app's own, "Always allow … in this chat": the app answers that
-chat's later requests for the same tool itself (for a command, the same
-command), until it quits. An agent that takes
+gets the app's own "Always allow … ▾" menu with two scopes: "in this chat"
+and "in this project (every chat)" (except `restart_app`, which always
+asks). The app answers later requests for the same tool (for a command, the
+same command as written) itself and saves the rules in
+`~/.local/share/plasmallm/allow-rules.json` so they last across restarts
+(unused chat rules are dropped after 30 days). Saved rules can be removed
+from the chat's ⋮ menu ("Always allowed here…") or in Settings → Agents.
+When such an agent is in its `auto` mode, the app also answers Allow without
+asking for `note_send`, the tablet's tools and connected apps' tools, while
+still asking for `restart_app`, `terminal_send`, `terminal_preference`,
+`extra_paths`, other MCP servers and shell commands. An agent that takes
 MCP servers only over stdio, not HTTP (Google Antigravity's `agy acp`), gets
 the same tools through `plasmallm-mcp-bridge` (`bridge/`), which the app
 names as the agent's stdio server: it passes each message to the app's

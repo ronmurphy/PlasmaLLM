@@ -5,7 +5,10 @@ How a companion app (DroidACP) talks to PlasmaLLM's phone access
 docs link here. The plan and its reasons are in
 [phone-companion-plan.md](phone-companion-plan.md).
 
-**Current version: 34** (2026-12-06): an app on a device offers the agent
+**Current version: 35** (2026-12-08): persistent "Always allow" for agents
+without their own `allow_always` (`plasmallm-allow-in-project` alongside
+`plasmallm-allow-in-chat`, saved across restarts; `restart_app` is never
+offered either). Version 34 (2026-12-06): an app on a device offers the agent
 its own tools (an `acp` server with a `kind`), below, in "Version 34: apps'
 own tools". Version 33 (2026-12-05): files of a chat's folder sent to a
 device (`_plasmallm/get_file`) and a folder's list (`_plasmallm/list_files`),
@@ -161,14 +164,15 @@ agent process. The phone is a second screen for the chat open in PlasmaLLM.
   answered is ignored, and so is an answer of `cancelled`: it never stops
   the turn (`session/cancel` does).
   When the agent's own options have no `allow_always` (Antigravity offers
-  only Allow and Deny), PlasmaLLM adds its own after the agent's Allow:
+  only Allow and Deny), PlasmaLLM adds its own after the agent's Allow
+  (except for `restart_app`, which always asks before restarting and
+  dropping devices):
   - `{"optionId": "plasmallm-allow-in-chat", "name": "Always allow note_send in this chat", "kind": "allow_always"}`
     (version 21, saved across restarts in version 35; chat rules unused
     for 30 days are dropped).
   - `{"optionId": "plasmallm-allow-in-project", "name": "Always allow note_send in this project", "kind": "allow_always"}`
     (version 35): offered when the chat has a project folder (not the home
-    folder or `/`), except for `restart_app` (which always asks before
-    restarting and dropping devices).
+    folder or `/`).
   Answered with either, PlasmaLLM tells the agent Allow and answers later
   requests for the same tool (a command: the same command) itself—in that
   chat, or in every chat of that agent in that project; those never reach
@@ -1625,9 +1629,9 @@ note here.
 - **35** (2026-12-08): persistent "Always allow" for agents without their
   own `allow_always` (above, under `session/request_permission`):
   `plasmallm-allow-in-project` (`kind: "allow_always"`, `"Always allow …
-  in this project"`, except for `restart_app` or outside a project folder),
-  and both chat and project rules saved across restarts. Nothing changes
-  for a device: it shows the option like any other.
+  in this project"`, when in a project folder), both chat and project rules
+  saved across restarts, and `restart_app` never offered either scope.
+  Nothing changes for a device: it shows the option like any other.
 
 ## Version 2: the tablet
 

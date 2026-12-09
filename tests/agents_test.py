@@ -321,18 +321,21 @@ def first_run(stage, alpha, beta, log):
 
             restart_opts, _ = ask_and_answer(agy_chat, "ask-mcp mcp_plasmallm_restart_app {}", "deny")
             restart_ids = [o["optionId"] for o in restart_opts]
-            check("plasmallm-allow-in-chat" in restart_ids and "plasmallm-allow-in-project" not in restart_ids,
-                  "restart_app is never offered in-project", restart_opts)
+            check("plasmallm-allow-in-chat" not in restart_ids and "plasmallm-allow-in-project" not in restart_ids,
+                  "restart_app is never offered always-allow at either scope", restart_opts)
 
             proj_opts, proj_reply = ask_and_answer(agy_chat, "ask-mcp mcp_other_server_run {}", "plasmallm-allow-in-project")
             check(any(o["optionId"] == "plasmallm-allow-in-project" and o["name"] == "Always allow mcp_other_server_run in this project"
                       for o in proj_opts) and "Permission: allow." in proj_reply,
                   "allow-in-project option carries its plain name and allows the call", (proj_opts, proj_reply))
-            with open(os.path.join(stage, "data", "plasmallm", "allow-rules.json")) as f:
+            rules_path = os.path.join(stage, "data", "plasmallm", "allow-rules.json")
+            with open(rules_path) as f:
                 saved_rules = json.load(f)
             check(agy_chat in saved_rules.get("chats", {})
                   and any(p.get("folder") == beta and p.get("agent") == "antigravity-acp" for p in saved_rules.get("projects", [])),
                   "chat and project allow rules are written to allow-rules.json", saved_rules)
+            check((os.stat(rules_path).st_mode & 0o777) == 0o600,
+                  "allow-rules.json is created with mode 0600", oct(os.stat(rules_path).st_mode & 0o777))
         phone.request("_plasmallm/close_tab", {"tabId": tab["tabId"]})
         latest_state(phone, lambda s: len(s["tabs"]) == 2, "two tabs again")
 
@@ -427,6 +430,23 @@ def second_run(stage, beta, saved_chat, agy_chat, log):
     check(not any(m.get("method") == "session/request_permission" for m in phone.inbox)
           and "Permission: allow." in phone.texts("agent_message_chunk"),
           "after a restart, chat rule still auto-allows the reopened chat")
+    # Corrupt allow-rules.json is moved aside to .bad and logged instead of overwritten.
+    rules_path = os.path.join(stage, "data", "plasmallm", "allow-rules.json")
+    bad_path = rules_path + ".bad"
+    with open(rules_path, "w") as f:
+        f.write("{corrupt json")
+    phone.inbox.clear()
+    req = phone.send_request("session/prompt", {"sessionId": agy_chat,
+                                                "prompt": [{"type": "text", "text": "ask-mcp mcp_third_server_run {}"}]})
+    perm = phone.wait(lambda m: m.get("method") == "session/request_permission", what="permission after corrupt allow-rules.json")
+    phone.send({"jsonrpc": "2.0", "id": perm["id"],
+                "result": {"outcome": {"outcome": "selected", "optionId": "plasmallm-allow-in-chat"}}})
+    phone.answer(req, "session/prompt")
+    check(os.path.exists(bad_path) and open(bad_path).read() == "{corrupt json"
+          and (os.stat(rules_path).st_mode & 0o777) == 0o600
+          and "allow-rules.json could not be read" in open(log, errors="replace").read(),
+          "corrupt allow-rules.json is moved to .bad, logged, and replaced with mode 0600",
+          (os.path.exists(bad_path), oct(os.stat(rules_path).st_mode & 0o777) if os.path.exists(rules_path) else None))
     phone.request("_plasmallm/close_tab", {"tabId": fresh_tab["tabId"]})
     phone.close()
 

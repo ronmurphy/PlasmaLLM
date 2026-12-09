@@ -203,16 +203,27 @@ struct ChatAllowRule {
 
 // What "Always allow" covers: a tool by its name, a command only as written.
 // A request that names neither isn't offered it. `restart_app` is never offered
-// "in this project": it drops connected devices, so the user agrees each time.
+// "Always allow" at either scope: it drops connected devices and restarts every tab.
 ChatAllowRule chatAllowRule(const QJsonObject &toolCall, const QString &kind, const QString &ownTool, bool isRestartApp)
 {
+    if (isRestartApp) {
+        return {};
+    }
     const QString name = ToolNames::toolCallName(toolCall);
     const QString title = toolCall.value(u"title").toString().trimmed();
     if (kind == u"execute"_s) {
-        return title.isEmpty()
+        QJsonObject input = toolCall.value(u"rawInput").toObject();
+        if (input.isEmpty()) {
+            input = toolCall.value(u"args").toObject();
+        }
+        // Prefer the full command from rawInput/args (e.g. Antigravity's
+        // CommandLine) over the title, which may be truncated.
+        const QString command = ToolNames::toolCommandInput(input).trimmed();
+        const QString exact = command.isEmpty() ? title : command;
+        return exact.isEmpty()
             ? ChatAllowRule{}
-            : ChatAllowRule{u"command|"_s + name + u'|' + title,
-                            title,
+            : ChatAllowRule{u"command|"_s + name + u'|' + exact,
+                            exact,
                             u"Always allow this command"_s,
                             u"Always allow this command in this chat"_s,
                             u"Always allow this command in this project"_s};
@@ -230,7 +241,7 @@ ChatAllowRule chatAllowRule(const QJsonObject &toolCall, const QString &kind, co
             shown,
             u"Always allow %1"_s.arg(shown),
             u"Always allow %1 in this chat"_s.arg(shown),
-            isRestartApp ? QString() : u"Always allow %1 in this project"_s.arg(shown)};
+            u"Always allow %1 in this project"_s.arg(shown)};
 }
 
 QString prettyJson(const QJsonValue &value)
@@ -617,8 +628,9 @@ AgentSession::AgentSession(QObject *parent)
             m_compactDue = m_journalCheckDue = false;
             if (stopReason == u"end_turn"_s) {
                 // Drop any pre-compaction warning/journal ask so it cannot fire
-                // on the next turn before a deferred usage_update arrives.
-                m_contextWarningDue = m_journalDue = false;
+                // on the next turn before a deferred usage_update arrives, and
+                // re-arm m_contextWarned in case /compact didn't actually drop.
+                m_contextWarned = m_contextWarningDue = m_journalDue = false;
             }
             m_journalBackDue = true; // its last journal entry goes with the next message
             // The agent's `then` once it's done; not when the user stopped it.
@@ -2785,7 +2797,7 @@ void AgentSession::dispatchPrompt(const QJsonArray &blocks, bool byApp, bool qui
             // until a real context drop is seen.
             const bool wasCompactCommand = std::exchange(m_compactCommand, false);
             if (wasCompactCommand && !m_compactCardSeen && stopReason == u"end_turn"_s) {
-                m_contextWarningDue = m_journalDue = false;
+                m_contextWarned = m_contextWarningDue = m_journalDue = false;
                 m_journalBackDue = true;
                 if (!m_supportsSystemPrompt) {
                     m_instructionsBackDue = true;
@@ -3480,6 +3492,25 @@ void AgentSession::handleSessionUpdate(const QJsonObject &params)
         Q_EMIT availableCommandsChanged();
     } else if (type == u"current_mode_update"_s) {
         m_currentModeId = update.value(u"currentModeId").toString();
+        // Keep a configOptions mode entry in sync so effectiveModeId() sees a
+        // lone current_mode_update (without a follow-up config_option_update).
+        if (!m_currentModeId.isEmpty() && !m_configOptionsJson.isEmpty()) {
+            QJsonArray updated;
+            bool changed = false;
+            for (const QJsonValue &v : std::as_const(m_configOptionsJson)) {
+                QJsonObject o = v.toObject();
+                if ((o.value(u"category").toString() == u"mode"_s || o.value(u"id").toString() == u"mode"_s)
+                    && o.value(u"type").toString() == u"select"_s
+                    && o.value(u"currentValue").toString() != m_currentModeId) {
+                    o.insert(u"currentValue"_s, m_currentModeId);
+                    changed = true;
+                }
+                updated.append(o);
+            }
+            if (changed) {
+                setConfigOptionsFromJson(updated);
+            }
+        }
         Q_EMIT modesChanged();
     } else if (type == u"config_option_update"_s) {
         setConfigOptionsFromJson(update.value(u"configOptions").toArray());
@@ -3909,8 +3940,8 @@ void AgentSession::handlePermissionRequest(const QJsonValue &id, const QJsonObje
         return;
     }
     // In an agent's `auto` mode without its own allow_always (Antigravity's
-    // autoReview escalates every MCP call), auto-allow the app's own MCP
-    // servers except restart_app and terminal_send into the user's terminal.
+    // autoReview escalates every MCP call), auto-allow note_send, tablet tools,
+    // and connected apps' tools while still asking for the other "asks" tools.
     if (QString server; !agentAlways && !allowOnce.isEmpty() && autoAllowedInAutoMode(toolCall, &server)) {
         m_peer->sendResult(id, QJsonObject{{u"outcome"_s, QJsonObject{{u"outcome"_s, u"selected"_s}, {u"optionId"_s, allowOnce}}}});
         appendLog(u"Allowed without asking (auto mode, %1 tool): %2"_s.arg(server == u"plasmallm"_s ? u"the app's own"_s : server, title));
@@ -3978,12 +4009,22 @@ void AgentSession::respondPermission(const QString &requestKey, const QString &o
     if (it == m_pendingPermissions.end()) {
         return;
     }
+    const auto offerIt = m_chatAllowOffers.constFind(requestKey);
+    const bool hasOffer = offerIt != m_chatAllowOffers.cend();
+    const bool isChatAllow = optionId == AllowInChatOption && hasOffer && !offerIt->rule.isEmpty();
+    const bool isProjectAllow =
+        optionId == AllowInProjectOption && hasOffer && !offerIt->rule.isEmpty() && offerIt->allowProject && !offerIt->project.isEmpty();
+    if (optionId.startsWith(u"plasmallm-allow-"_s) && !isChatAllow && !isProjectAllow) {
+        // Never forward an unrecognised or disallowed synthetic app option to the agent.
+        appendLog(u"Ignored unknown permission option: %1"_s.arg(optionId));
+        return;
+    }
     const QJsonValue id = it.value();
     m_pendingPermissions.erase(it);
     const ChatAllowOffer offer = m_chatAllowOffers.take(requestKey);
     QString answer = optionId;
     QStringList alsoAllowed;
-    if (optionId == AllowInChatOption && !offer.rule.isEmpty()) {
+    if (isChatAllow) {
         // The agent hears Allow; the app remembers the rest.
         answer = offer.allowOnce;
         AllowRules::addChatRule(offer.sessionId, offer.rule, offer.label);
@@ -3994,7 +4035,7 @@ void AgentSession::respondPermission(const QString &requestKey, const QString &o
                 alsoAllowed << other.key();
             }
         }
-    } else if (optionId == AllowInProjectOption && !offer.rule.isEmpty() && offer.allowProject && !offer.project.isEmpty()) {
+    } else if (isProjectAllow) {
         answer = offer.allowOnce;
         AllowRules::addProjectRule(offer.project, offer.agent, offer.rule, offer.label);
         appendLog(u"Always allowed in this project: %1"_s.arg(m_chat->toolTitle(m_permissionParams.value(requestKey).value(u"toolCall").toObject().value(u"toolCallId").toString())));
@@ -4083,9 +4124,13 @@ void AgentSession::setConfigOptionsFromJson(const QJsonArray &options)
 {
     m_configOptionsJson = options;
     m_configOptions.clear();
+    QString modeFromOption;
     for (const QJsonValue &v : options) {
         const QJsonObject o = v.toObject();
         const QString type = o.value(u"type").toString();
+        if ((o.value(u"category").toString() == u"mode"_s || o.value(u"id").toString() == u"mode"_s) && type == u"select"_s) {
+            modeFromOption = o.value(u"currentValue").toString();
+        }
         QVariantMap option{
             {u"id"_s, o.value(u"id").toString()},
             {u"name"_s, o.value(u"name").toString()},
@@ -4134,6 +4179,10 @@ void AgentSession::setConfigOptionsFromJson(const QJsonArray &options)
         m_configOptions.append(option);
     }
     Q_EMIT configOptionsChanged();
+    if (!modeFromOption.isEmpty() && modeFromOption != m_currentModeId) {
+        m_currentModeId = modeFromOption;
+        Q_EMIT modesChanged();
+    }
 }
 
 void AgentSession::setPlanEntriesFromJson(const QJsonArray &entries)

@@ -130,8 +130,8 @@ def check_run(run, r):
     context = next((s for n, s in said if n == "context_check"), "")
     check(context.startswith("This chat's context is at about 50k tokens"), "context_check: how full first", context[:200])
     check("Measured in this chat (3 turns, the agent's own counts; this turn's come when it ends): 60k tokens read from the "
-          "prompt cache, 9k written to it, 30 sent new, 2k written by the model; $0.40 at API prices." in context,
-          "context_check: the chat's measured counts and cost, added up", context)
+          "prompt cache, 9k written to it, 30 sent new, 3k written by the model; $0.40 at API prices." in context,
+          "context_check: the chat's measured counts and cost, added up (including thought tokens)", context)
     check("What tools' results added since the last compaction: about 2k tokens (estimated from their size, about 4 "
           "characters a token):\n- screenshot (plasmallm): 85%, about 2k (1 call, 1 picture)\n- Read: 11%, about 250 (1 call)\n"
           "- Bash: 4%, about 100 (1 call)" in context,

@@ -537,6 +537,12 @@ def plain_usage_nodrop_run(stage, theta, log):
     day = os.path.join(stage, "data", "plasmallm", "tokens", datetime.date.today().isoformat() + ".jsonl")
     comp_lines = [json.loads(line) for line in open(day) if json.loads(line).get("chat") == sid and "compaction" in json.loads(line)]
     check(len(comp_lines) == 0, "token log does not record a compaction without a drop", comp_lines)
+    with open(os.path.join(stage, "store.json")) as f:
+        updates = json.load(f)["sessions"].get(sid, {}).get("updates", [])
+    rearmed = [u["content"]["text"] for u in updates
+               if u.get("sessionUpdate") == "user_message_chunk"
+               and "This chat's context is at about 310k" in u["content"].get("text", "")]
+    check(len(rearmed) >= 1, "after a no-drop /compact, context warning re-arms on the next high usage_update", rearmed)
     phone.close()
 
 

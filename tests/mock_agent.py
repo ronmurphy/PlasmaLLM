@@ -231,6 +231,12 @@ def fit_effort(options):
 
 def fresh_options():
     options = copy.deepcopy(CONFIG_OPTIONS)
+    if ANTIGRAVITY_TOOLS:
+        options.append({
+            "id": "mode", "name": "Mode", "category": "mode", "type": "select",
+            "currentValue": MODES["currentModeId"],
+            "options": [{"value": m["id"], "name": m["name"]} for m in MODES["availableModes"]],
+        })
     fit_effort(options)
     return options
 
@@ -588,6 +594,47 @@ def run_prompt(msg):
             update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": t(n),
                          "status": "completed" if c.startswith("allow") else "failed"})
         chunk(sid, "agent_message_chunk", "Permissions: " + ", ".join(chosen) + ".")
+        return finish(sid, session, "end_turn")
+
+    # "ask-mcp-title <title>": title-only MCP permission request (no top-level
+    # name, Allow/Deny only), to test "Run mcp_<server>_<tool>" title parsing.
+    if text.startswith("ask-mcp-title "):
+        title = text.split(" ", 1)[1].strip()
+        opts = [{"optionId": "allow", "name": "Allow", "kind": "allow_once"},
+                {"optionId": "deny", "name": "Deny", "kind": "reject_once"}]
+        update(sid, {"sessionUpdate": "tool_call", "toolCallId": t(1), "title": title,
+                     "kind": "other", "status": "pending", "rawInput": {}})
+        perm = request("session/request_permission", {
+            "sessionId": sid,
+            "toolCall": {"sessionUpdate": "tool_call", "toolCallId": t(1),
+                         "status": "pending", "kind": "other", "title": title, "rawInput": {}},
+            "options": opts,
+        })
+        chosen = perm.get("result", {}).get("outcome", {}).get("optionId", "cancelled")
+        update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": t(1),
+                     "status": "completed" if chosen.startswith("allow") else "failed"})
+        chunk(sid, "agent_message_chunk", "Permission: " + chosen + ".")
+        return finish(sid, session, "end_turn")
+
+    # "ask-cmd <title>|<commandLine>": Antigravity-style execute permission
+    # request whose title may be truncated while rawInput.CommandLine holds the full command.
+    if text.startswith("ask-cmd "):
+        title, _, cmd = text.split(" ", 1)[1].partition("|")
+        opts = [{"optionId": "allow", "name": "Allow", "kind": "allow_once"},
+                {"optionId": "deny", "name": "Deny", "kind": "reject_once"}]
+        raw_input = {"CommandLine": cmd} if cmd else {}
+        update(sid, {"sessionUpdate": "tool_call", "toolCallId": t(1), "name": "run_command", "title": title,
+                     "kind": "execute", "status": "pending", "rawInput": raw_input})
+        perm = request("session/request_permission", {
+            "sessionId": sid,
+            "toolCall": {"sessionUpdate": "tool_call", "toolCallId": t(1), "name": "run_command",
+                         "status": "pending", "kind": "execute", "title": title, "rawInput": raw_input},
+            "options": opts,
+        })
+        chosen = perm.get("result", {}).get("outcome", {}).get("optionId", "cancelled")
+        update(sid, {"sessionUpdate": "tool_call_update", "toolCallId": t(1),
+                     "status": "completed" if chosen.startswith("allow") else "failed"})
+        chunk(sid, "agent_message_chunk", "Permission: " + chosen + ".")
         return finish(sid, session, "end_turn")
 
     # "ask-mcp <name> [rawInputJson]" / "ask-mcp-always <name> [rawInputJson]":

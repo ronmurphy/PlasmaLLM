@@ -113,38 +113,88 @@ QString AgentSession::appToolOf(const QJsonObject &toolCall)
     return server == u"plasmallm"_s && validTool.match(tool).hasMatch() ? tool : QString();
 }
 
+namespace
+{
+bool serverHasTool(const McpServer *server, const QString &tool)
+{
+    if (!server || tool.isEmpty()) {
+        return false;
+    }
+    for (const QJsonValue &v : server->tools()) {
+        if (v.toObject().value(u"name").toString() == tool) {
+            return true;
+        }
+    }
+    return false;
+}
+} // namespace
+
 std::pair<QString, QString> AgentSession::ownMcpToolOf(const QJsonObject &toolCall) const
 {
     const QJsonObject claude = toolCall.value(u"_meta").toObject().value(u"claudeCode").toObject();
     const QString serverMeta = claude.value(u"mcpServer").toObject().value(u"name").toString();
-    QStringList servers;
+    struct KnownServer {
+        QString name;
+        const McpServer *server = nullptr;
+    };
+    QList<KnownServer> servers;
+    auto addServer = [&servers](const QString &name, const McpServer *server) {
+        if (name.isEmpty()) {
+            return;
+        }
+        for (const KnownServer &existing : servers) {
+            if (existing.name == name) {
+                return;
+            }
+        }
+        servers.append({name, server});
+    };
     if (m_toolServer && !m_toolServer->url().isEmpty()) {
-        servers.append(u"plasmallm"_s);
+        addServer(u"plasmallm"_s, m_toolServer);
     }
-    if (m_tabletListed) {
-        servers.append(u"tablet"_s);
+    if (m_tabletListed && m_phoneHost) {
+        addServer(u"tablet"_s, m_phoneHost->tabletServer());
     }
-    for (const QString &kind : m_appsListed) {
-        if (!kind.isEmpty() && !servers.contains(kind)) {
-            servers.append(kind);
+    if (m_phoneHost && !m_appsListed.isEmpty()) {
+        for (const auto &[kind, server] : m_phoneHost->appServers()) {
+            if (m_appsListed.contains(kind)) {
+                addServer(kind, server);
+            }
         }
     }
     // Longest server name first so a single-underscore app kind with "_"
     // (protocol 34) isn't split at an earlier underscore.
-    std::sort(servers.begin(), servers.end(), [](const QString &a, const QString &b) {
-        return a.size() > b.size();
+    std::sort(servers.begin(), servers.end(), [](const KnownServer &a, const KnownServer &b) {
+        return a.name.size() > b.name.size();
     });
-    const QString name = ToolNames::toolCallName(toolCall, true);
+    QString name = ToolNames::toolCallName(toolCall, true).trimmed();
+    // Title-only Antigravity requests carry "Run mcp_<server>_<tool>".
+    if (name.startsWith(u"Run "_s)) {
+        name = name.mid(4);
+    }
+    for (const QChar c : name) {
+        if (c.isSpace()) {
+            return {};
+        }
+    }
     static const QRegularExpression validTool(u"^[A-Za-z0-9_]+$"_s);
-    for (const QString &server : servers) {
-        if (!serverMeta.isEmpty() && serverMeta != server) {
+    for (const KnownServer &entry : servers) {
+        if (!serverMeta.isEmpty() && serverMeta != entry.name) {
             continue;
         }
-        for (const QString &prefix : {QString(u"mcp__"_s + server + u"__"_s), QString(u"mcp_"_s + server + u"_"_s)}) {
+        for (const QString &prefix : {QString(u"mcp__"_s + entry.name + u"__"_s), QString(u"mcp_"_s + entry.name + u"_"_s)}) {
             if (name.startsWith(prefix)) {
                 const QString tool = name.mid(prefix.size());
-                if (validTool.match(tool).hasMatch()) {
-                    return {server, tool};
+                if (!validTool.match(tool).hasMatch()) {
+                    continue;
+                }
+                // Check against the server's real tool list so another server
+                // named e.g. "plasmallm_evil" or "tablet_x" can't spoof ours.
+                const bool known = entry.name == u"plasmallm"_s
+                    ? (!toolGroup(tool).isEmpty() || serverHasTool(entry.server, tool))
+                    : serverHasTool(entry.server, tool);
+                if (known) {
+                    return {entry.name, tool};
                 }
             }
         }
@@ -162,19 +212,11 @@ bool AgentSession::autoAllowedInAutoMode(const QJsonObject &toolCall, QString *s
         return false;
     }
     if (server == u"plasmallm"_s) {
-        if (tool == u"restart_app"_s) {
-            return false; // drops phones: the user agrees each time
-        }
-        if (tool == u"terminal_send"_s) {
-            QJsonObject input = toolCall.value(u"rawInput").toObject();
-            if (input.isEmpty()) {
-                input = toolCall.value(u"args").toObject();
-            }
-            const QString terminal = input.value(u"terminal").toString();
-            const bool ownTerminal = terminal == u"own"_s || (terminal.isEmpty() && effectiveAgentTerminal() == u"own"_s);
-            if (!ownTerminal) {
-                return false; // typing in the user's own terminal still asks
-            }
+        // Keep asking for every "asks" tool except note_send (terminal_send,
+        // terminal_preference, extra_paths and restart_app still ask).
+        const QString group = toolGroup(tool);
+        if (group != u"read"_s && group != u"seen"_s && tool != u"note_send"_s) {
+            return false;
         }
     }
     if (serverOut) {
@@ -195,39 +237,25 @@ QString AgentSession::toolInstructions(const QJsonArray &tools)
         QString text;
     };
     static const QList<Part> parts{
-        {{u"screenshot"_s},
-         u"screenshot lets you see what the user sees (the app's window, or the whole desktop when allowed), e.g. to check a UI you changed."_s},
-        {{u"read_log"_s}, u"read_log shows the app's log: the ACP messages between the app and you, and your adapter's stderr, for debugging."_s},
-        {{u"todo_add"_s, u"todo_done"_s}, u"todo_add and todo_done keep the project's to-do list (TASKLIST.md), shared with the user."_s},
-        {{u"show"_s}, u"show opens a file at a line (or a tab) in the app's side panel for the user to see."_s},
-        {{u"get_selection"_s}, u"get_selection reads what the user selected in the side panel."_s},
-        {{u"wake_me"_s},
-         u"wake_me sends you a message later (a command finished, a file changed, some minutes passed), so you can end your turn instead of waiting."_s},
-        {{u"note_send"_s, u"notes_read"_s},
-         u"In the app's window, where each tab is a project with its own agent, note_send and notes_read pass notes between those agents."_s},
-        {{u"devices"_s}, u"devices lists the phones and tablets using the chat (DroidACP)."_s},
-        {{u"app_status"_s}, u"app_status says what the running app is and what a restart would change."_s},
+        {{u"screenshot"_s}, u"screenshot captures the app window or desktop (when allowed)."_s},
+        {{u"read_log"_s}, u"read_log shows recent ACP traffic and adapter stderr."_s},
+        {{u"todo_add"_s, u"todo_done"_s}, u"todo_add and todo_done update the shared TASKLIST.md."_s},
+        {{u"show"_s}, u"show opens a file or tab in the side panel."_s},
+        {{u"get_selection"_s}, u"get_selection reads the user's side-panel selection."_s},
+        {{u"wake_me"_s}, u"wake_me wakes you later (command done, file changed, or timer) so you can end your turn."_s},
+        {{u"note_send"_s, u"notes_read"_s}, u"note_send and notes_read pass notes between project tabs' agents."_s},
+        {{u"devices"_s}, u"devices lists connected phones/tablets (DroidACP)."_s},
+        {{u"app_status"_s}, u"app_status reports the running build and pending changes."_s},
         {{u"code_map"_s},
-         u"code_map says where a function or type is defined and who uses it, what a file defines and leans on, and what looks unused, by "
-         "matching names across the project's code. When one search answers the question, search. When it would take two or more, ask "
-         "code_map first, in one call: what a big file defines before reading part of it, who uses a name a search would also find in "
-         "comments, notes and longer names, what extends a type, or what looks unused. Its answers give the lines to read. Check its "
-         "suspects before removing anything."_s},
+         u"code_map outlines files, definitions, callers, subclasses, and unused suspects by name; use it before multi-step searches "
+         "(verify suspects before deleting)."_s},
         {{u"go_to_definition"_s, u"find_references"_s},
-         u"go_to_definition and find_references ask a language server where something is defined and what uses it, exactly, for the "
-         "languages their descriptions name: use them before changing or removing something others may use."_s},
+         u"go_to_definition and find_references query language servers for exact definitions and uses before edits."_s},
         {{u"find_implementations"_s},
-         u"find_implementations asks a language server what implements or overrides something: a class's subclasses, a virtual "
-         "method's overrides, a trait's impls. Use it before changing what others must follow."_s},
-        {{u"context_check"_s},
-         u"context_check says how full this chat is and how far from where it gets compacted; the app also tells you at 80%."_s},
-        {{u"week_check"_s},
-         u"week_check says how much of the Claude plan's 5-hour session and week is used (the whole account's), and when each "
-         "resets; the app also tells you at 80%."_s},
-        {{u"blast_radius"_s},
-         u"blast_radius lists what code changes may have broken (a removed name still used, a call that no longer fits, a deleted "
-         "file still imported, a doc still naming it), since your turn started, the chat's or a git commit: ask it (since a commit) before building, to see "
-         "what a change may have broken. The app also checks when your turn ends."_s},
+         u"find_implementations queries language servers for subclasses, overrides, and trait impls."_s},
+        {{u"context_check"_s}, u"context_check reports context usage and compaction distance (warned at 80%)."_s},
+        {{u"week_check"_s}, u"week_check reports Claude 5-hour/weekly plan usage and resets (warned at 80%)."_s},
+        {{u"blast_radius"_s}, u"blast_radius lists code/doc breakages since a turn, chat, or commit; check before building."_s},
     };
     QStringList out{u"Tools of Plasma LLM, the desktop app the user is chatting with you in."_s};
     for (const Part &part : parts) {
