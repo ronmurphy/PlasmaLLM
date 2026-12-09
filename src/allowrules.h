@@ -2,6 +2,7 @@
 
 #include <QObject>
 #include <QString>
+#include <QStringList>
 #include <QVariantList>
 #include <QtQml/qqmlregistration.h>
 
@@ -30,6 +31,12 @@ public:
     static void addProjectRule(const QString &folder, const QString &agentId, const QString &key, const QString &label);
     static void removeChatRule(const QString &sessionId, const QString &key);
     static void removeProjectRule(const QString &folder, const QString &agentId, const QString &key);
+    // Every key of a chat's rules (none once unused for too long), and of a
+    // project's, for rules that are matched together (a command's starts).
+    static QStringList chatKeys(const QString &sessionId);
+    static QStringList projectKeys(const QString &folder, const QString &agentId);
+    // A chat's rule was used today: keeps its rules from being dropped.
+    static void markChatUsed(const QString &sessionId);
 
     QVariantList projectRules() const;
     Q_INVOKABLE QVariantList rulesForChat(const QString &sessionId) const;

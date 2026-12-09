@@ -42,6 +42,10 @@ QString fallbackLabel(const QString &key)
         const qsizetype second = key.indexOf(u'|', 8);
         return second >= 0 ? key.mid(second + 1) : key.mid(8);
     }
+    if (key.startsWith(u"start|"_s)) {
+        const qsizetype second = key.indexOf(u'|', 6);
+        return (second >= 0 ? key.mid(second + 1) : key.mid(6)) + u" …"_s;
+    }
     if (key.startsWith(u"tool|"_s)) {
         return key.mid(5);
     }
@@ -141,6 +145,17 @@ void saveRoot(QJsonObject root)
     unsaved() = Unsaved{};
 }
 
+QStringList keysOf(const QJsonArray &rules)
+{
+    QStringList keys;
+    for (const QJsonValue &v : rules) {
+        if (const QString key = v.toObject().value(u"key").toString(); !key.isEmpty()) {
+            keys.append(key);
+        }
+    }
+    return keys;
+}
+
 bool arrayHasKey(const QJsonArray &rules, const QString &key)
 {
     for (const QJsonValue &v : rules) {
@@ -226,27 +241,57 @@ QString AllowRules::filePath()
 
 bool AllowRules::isChatAllowed(const QString &sessionId, const QString &key)
 {
-    if (sessionId.isEmpty() || key.isEmpty()) {
+    if (sessionId.isEmpty() || key.isEmpty() || !chatKeys(sessionId).contains(key)) {
         return false;
+    }
+    markChatUsed(sessionId);
+    return true;
+}
+
+QStringList AllowRules::chatKeys(const QString &sessionId)
+{
+    if (sessionId.isEmpty()) {
+        return {};
+    }
+    const QJsonObject chat = loadRoot().value(u"chats").toObject().value(sessionId).toObject();
+    if (chat.isEmpty() || isExpiredChat(chat)) {
+        return {};
+    }
+    return keysOf(chat.value(u"rules").toArray());
+}
+
+QStringList AllowRules::projectKeys(const QString &folder, const QString &agentId)
+{
+    const QString clean = cleanFolder(folder);
+    if (clean.isEmpty() || agentId.isEmpty()) {
+        return {};
+    }
+    for (const QJsonValue &v : loadRoot().value(u"projects").toArray()) {
+        const QJsonObject project = v.toObject();
+        if (cleanFolder(project.value(u"folder").toString()) == clean && project.value(u"agent").toString() == agentId) {
+            return keysOf(project.value(u"rules").toArray());
+        }
+    }
+    return {};
+}
+
+void AllowRules::markChatUsed(const QString &sessionId)
+{
+    if (sessionId.isEmpty()) {
+        return;
     }
     QJsonObject root = loadRoot();
     QJsonObject chats = root.value(u"chats").toObject();
     QJsonObject chat = chats.value(sessionId).toObject();
-    if (chat.isEmpty() || isExpiredChat(chat)) {
-        return false;
-    }
-    if (!arrayHasKey(chat.value(u"rules").toArray(), key)) {
-        return false;
-    }
-    // Refresh last-used date once per day so active chats aren't pruned.
+    // Once a day is enough to keep an active chat's rules.
     const QString today = todayIso();
-    if (chat.value(u"usedAt").toString() != today) {
-        chat.insert(u"usedAt"_s, today);
-        chats.insert(sessionId, chat);
-        root.insert(u"chats"_s, chats);
-        saveRoot(root);
+    if (chat.isEmpty() || chat.value(u"usedAt").toString() == today) {
+        return;
     }
-    return true;
+    chat.insert(u"usedAt"_s, today);
+    chats.insert(sessionId, chat);
+    root.insert(u"chats"_s, chats);
+    saveRoot(root);
 }
 
 bool AllowRules::isProjectAllowed(const QString &folder, const QString &agentId, const QString &key)

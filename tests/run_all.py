@@ -41,7 +41,8 @@ LSP = "lsp"  # src/lsp/tests, likewise
 BLAST_CHECK = "blast_check"
 BLAST_LSP = "blast_lsp"
 GIT = "git"  # src/git/tests: worktrees, and the folder the code tools read; needs git
-PROGRAMS = {CODEMAP: "codemap_test", LSP: "lsp_test", BLAST_CHECK: "blast_test", BLAST_LSP: "blast_lsp_test", GIT: "git_test"}
+COMMANDSTART = "commandstart"  # src/tests: "Always allow" by how a command starts
+PROGRAMS = {CODEMAP: "codemap_test", LSP: "lsp_test", BLAST_CHECK: "blast_test", BLAST_LSP: "blast_lsp_test", GIT: "git_test", COMMANDSTART: "commandstart_test"}
 
 
 def suites():

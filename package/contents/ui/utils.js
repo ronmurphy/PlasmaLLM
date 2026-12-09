@@ -420,14 +420,18 @@ function stripAnsi(text) {
     return text.replace(/\u001b\[[0-9;?]*[ -\/]*[@-~]/g, "").replace(/\u001b\][^\u0007]*(\u0007|\u001b\\)/g, "").replace(/\r(?!\n)/g, "\n");
 }
 
-// Returns the `command` field of a tool call's raw input JSON, if any.
+// Returns the command in a tool call's raw input JSON, if any: `command`
+// (Claude's Bash) or `CommandLine` (Antigravity's run_command).
 function commandFromRawInput(rawInput) {
     if (!rawInput) {
         return "";
     }
     try {
         const obj = JSON.parse(rawInput);
-        return obj && typeof obj.command === "string" ? obj.command : "";
+        if (!obj) {
+            return "";
+        }
+        return typeof obj.command === "string" ? obj.command : typeof obj.CommandLine === "string" ? obj.CommandLine : "";
     } catch (e) {
         return "";
     }

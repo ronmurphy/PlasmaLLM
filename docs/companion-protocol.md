@@ -174,9 +174,14 @@ agent process. The phone is a second screen for the chat open in PlasmaLLM.
     (version 35): offered when the chat has a project folder (not the home
     folder or `/`).
   Answered with either, PlasmaLLM tells the agent Allow and answers later
-  requests for the same tool (a command: the same command) itself—in that
-  chat, or in every chat of that agent in that project; those never reach
-  the devices. A device shows both as plain options.
+  requests for the same tool itself—in that chat, or in every chat of that
+  agent in that project; those never reach the devices. For a command, the
+  rule covers how it starts, and the option's name says so (`"Always allow
+  git commit … in this chat"`); a command whose start would promise too much
+  is offered only as written (`"Always allow this command in this chat"`),
+  and a script written into the command gets neither option (since
+  2026-12-09; the options and their ids are unchanged). A device shows both
+  as plain options.
 - Chat titles (`session/list`, `session_info_update`, `tabs[].title`) come
   without the `<system-reminder>` block PlasmaLLM sends with a new chat's
   first message to an agent that takes no ACP `systemPrompt` (2026-11-28,

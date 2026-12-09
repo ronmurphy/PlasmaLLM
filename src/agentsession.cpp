@@ -2,6 +2,7 @@
 #include "companionapps.h"
 #include "agentkeys.h"
 #include "allowrules.h"
+#include "commandstart.h"
 #include "agenttestwindow.h"
 #include "appstatus.h"
 #include "phonehost.h"
@@ -49,6 +50,7 @@
 #include <QUuid>
 #include <QThread>
 #include <QUrl>
+#include <algorithm>
 
 using namespace Qt::StringLiterals;
 
@@ -194,17 +196,22 @@ const QString AllowInChatOption = u"plasmallm-allow-in-chat"_s;
 const QString AllowInProjectOption = u"plasmallm-allow-in-project"_s;
 
 struct ChatAllowRule {
-    QString key; // what it covers; empty: not offered
-    QString displayLabel; // shown in "Always allowed here" and Settings
+    QString exactKey; // a tool by its name, or a command as written (rules saved so before match too)
+    QStringList keys; // what "Always allow" saves: exactKey, or a command's starts; empty: not offered
+    QStringList labels; // each key's, shown in "Always allowed here" and Settings
+    bool byStart = false; // keys are a command's starts, all needed to allow it
     QString menuLabel; // desktop button label before "▾"
     QString chatLabel;
-    QString projectLabel; // empty when "in this project" is not offered (e.g. restart_app)
+    QString projectLabel;
 };
 
-// What "Always allow" covers: a tool by its name, a command only as written.
-// A request that names neither isn't offered it. `restart_app` is never offered
-// "Always allow" at either scope: it drops connected devices and restarts every tab.
-ChatAllowRule chatAllowRule(const QJsonObject &toolCall, const QString &kind, const QString &ownTool, bool isRestartApp)
+// What "Always allow" covers: a tool by its name; a command by how it starts
+// ("git commit …", CommandStart), or only as written when a start would be a
+// loose promise (rm, a command substitution); a script written into the
+// command gets none, as it never comes again. A request that names neither
+// isn't offered it. `restart_app` is never offered "Always allow" at either
+// scope: it drops connected devices and restarts every tab.
+ChatAllowRule chatAllowRule(const QJsonObject &toolCall, const QString &kind, const QString &ownTool, bool isRestartApp, const QString &folder)
 {
     if (isRestartApp) {
         return {};
@@ -220,13 +227,34 @@ ChatAllowRule chatAllowRule(const QJsonObject &toolCall, const QString &kind, co
         // CommandLine) over the title, which may be truncated.
         const QString command = ToolNames::toolCommandInput(input).trimmed();
         const QString exact = command.isEmpty() ? title : command;
-        return exact.isEmpty()
-            ? ChatAllowRule{}
-            : ChatAllowRule{u"command|"_s + name + u'|' + exact,
-                            exact,
-                            u"Always allow this command"_s,
-                            u"Always allow this command in this chat"_s,
-                            u"Always allow this command in this project"_s};
+        if (exact.isEmpty()) {
+            return {};
+        }
+        ChatAllowRule rule;
+        rule.exactKey = u"command|"_s + name + u'|' + exact;
+        // A title isn't a command: only the real one is read for its start.
+        const CommandStart::Result start = command.isEmpty() ? CommandStart::Result{} : CommandStart::analyse(command, folder);
+        if (start.kind == CommandStart::Kind::OneOff) {
+            return rule;
+        }
+        if (start.kind == CommandStart::Kind::Starts) {
+            for (const QString &each : start.starts) {
+                rule.keys.append(u"start|"_s + name + u'|' + each);
+                rule.labels.append(each + u" …"_s);
+            }
+            rule.byStart = true;
+            const QString shown = rule.labels.join(u", "_s);
+            rule.menuLabel = u"Always allow %1"_s.arg(shown);
+            rule.chatLabel = u"Always allow %1 in this chat"_s.arg(shown);
+            rule.projectLabel = u"Always allow %1 in this project"_s.arg(shown);
+            return rule;
+        }
+        rule.keys = {rule.exactKey};
+        rule.labels = {exact};
+        rule.menuLabel = u"Always allow this command"_s;
+        rule.chatLabel = u"Always allow this command in this chat"_s;
+        rule.projectLabel = u"Always allow this command in this project"_s;
+        return rule;
     }
     if (name.isEmpty()) {
         return {};
@@ -237,8 +265,11 @@ ChatAllowRule chatAllowRule(const QJsonObject &toolCall, const QString &kind, co
         const auto [server, tool] = ToolNames::splitMcpToolName(name);
         shown = (server == u"plasmallm"_s || server == u"tablet"_s) ? tool : name;
     }
-    return {u"tool|"_s + name,
-            shown,
+    const QString key = u"tool|"_s + name;
+    return {key,
+            {key},
+            {shown},
+            false,
             u"Always allow %1"_s.arg(shown),
             u"Always allow %1 in this chat"_s.arg(shown),
             u"Always allow %1 in this project"_s.arg(shown)};
@@ -3988,20 +4019,36 @@ void AgentSession::handlePermissionRequest(const QJsonValue &id, const QJsonObje
     const bool isRestartApp = appToolOf(toolCall) == u"restart_app"_s;
     const ChatAllowRule rule = agentAlways || allowOnce.isEmpty() || sessionId.isEmpty()
         ? ChatAllowRule{}
-        : chatAllowRule(toolCall, kind, ownTool, isRestartApp);
-    const bool canProjectAllow = !rule.projectLabel.isEmpty() && !projectDir.isEmpty();
-    if (!rule.key.isEmpty() && AllowRules::isChatAllowed(sessionId, rule.key)) {
+        : chatAllowRule(toolCall, kind, ownTool, isRestartApp, m_workingDirectory);
+    const bool canProjectAllow = !rule.exactKey.isEmpty() && !projectDir.isEmpty();
+    if (!rule.exactKey.isEmpty() && AllowRules::isChatAllowed(sessionId, rule.exactKey)) {
         m_peer->sendResult(id, QJsonObject{{u"outcome"_s, QJsonObject{{u"outcome"_s, u"selected"_s}, {u"optionId"_s, allowOnce}}}});
         appendLog(u"Allowed without asking (always allowed in this chat): %1"_s.arg(title));
         return;
     }
-    if (!rule.key.isEmpty() && canProjectAllow && AllowRules::isProjectAllowed(projectDir, agentKey, rule.key)) {
+    if (!rule.exactKey.isEmpty() && canProjectAllow && AllowRules::isProjectAllowed(projectDir, agentKey, rule.exactKey)) {
         m_peer->sendResult(id, QJsonObject{{u"outcome"_s, QJsonObject{{u"outcome"_s, u"selected"_s}, {u"optionId"_s, allowOnce}}}});
         appendLog(u"Allowed without asking (always allowed in this project): %1"_s.arg(title));
         return;
     }
+    // A command by its starts: each part's start allowed, in this chat or the project.
+    if (rule.byStart) {
+        const QStringList inChat = AllowRules::chatKeys(sessionId);
+        const QStringList inProject = canProjectAllow ? AllowRules::projectKeys(projectDir, agentKey) : QStringList();
+        const bool allInChat = std::all_of(rule.keys.cbegin(), rule.keys.cend(), [&](const QString &k) { return inChat.contains(k); });
+        const bool allHere =
+            std::all_of(rule.keys.cbegin(), rule.keys.cend(), [&](const QString &k) { return inChat.contains(k) || inProject.contains(k); });
+        if (allHere) {
+            if (std::any_of(rule.keys.cbegin(), rule.keys.cend(), [&](const QString &k) { return inChat.contains(k); })) {
+                AllowRules::markChatUsed(sessionId);
+            }
+            m_peer->sendResult(id, QJsonObject{{u"outcome"_s, QJsonObject{{u"outcome"_s, u"selected"_s}, {u"optionId"_s, allowOnce}}}});
+            appendLog(u"Allowed without asking (%1 always allowed in this %2): %3"_s.arg(rule.labels.join(u", "_s), allInChat ? u"chat"_s : u"project"_s, title));
+            return;
+        }
+    }
     QJsonObject offered = params;
-    if (!rule.key.isEmpty()) {
+    if (!rule.keys.isEmpty()) {
         QVariantMap chatOption{{u"optionId"_s, AllowInChatOption}, {u"name"_s, rule.chatLabel}, {u"kind"_s, u"allow_always"_s}};
         const QJsonObject chatJson = QJsonObject::fromVariantMap(chatOption);
         chatOption.insert(u"menuLabel"_s, rule.menuLabel); // desktop menu button only
@@ -4017,8 +4064,8 @@ void AgentSession::handlePermissionRequest(const QJsonValue &id, const QJsonObje
     }
 
     const QString key = QString::number(++m_permissionCounter);
-    if (!rule.key.isEmpty()) {
-        m_chatAllowOffers.insert(key, ChatAllowOffer{sessionId, projectDir, agentKey, rule.key, rule.displayLabel, allowOnce, canProjectAllow});
+    if (!rule.keys.isEmpty()) {
+        m_chatAllowOffers.insert(key, ChatAllowOffer{sessionId, projectDir, agentKey, rule.keys, rule.labels, allowOnce, canProjectAllow});
     }
     m_pendingPermissions.insert(key, id);
     m_permissionParams.insert(key, offered);
@@ -4046,9 +4093,9 @@ void AgentSession::respondPermission(const QString &requestKey, const QString &o
     }
     const auto offerIt = m_chatAllowOffers.constFind(requestKey);
     const bool hasOffer = offerIt != m_chatAllowOffers.cend();
-    const bool isChatAllow = optionId == AllowInChatOption && hasOffer && !offerIt->rule.isEmpty();
+    const bool isChatAllow = optionId == AllowInChatOption && hasOffer && !offerIt->rules.isEmpty();
     const bool isProjectAllow =
-        optionId == AllowInProjectOption && hasOffer && !offerIt->rule.isEmpty() && offerIt->allowProject && !offerIt->project.isEmpty();
+        optionId == AllowInProjectOption && hasOffer && !offerIt->rules.isEmpty() && offerIt->allowProject && !offerIt->project.isEmpty();
     if (optionId.startsWith(u"plasmallm-allow-"_s) && !isChatAllow && !isProjectAllow) {
         // Never forward an unrecognised or disallowed synthetic app option to the agent.
         appendLog(u"Ignored unknown permission option: %1"_s.arg(optionId));
@@ -4059,23 +4106,27 @@ void AgentSession::respondPermission(const QString &requestKey, const QString &o
     const ChatAllowOffer offer = m_chatAllowOffers.take(requestKey);
     QString answer = optionId;
     QStringList alsoAllowed;
-    if (isChatAllow) {
+    if (isChatAllow || isProjectAllow) {
         // The agent hears Allow; the app remembers the rest.
         answer = offer.allowOnce;
-        AllowRules::addChatRule(offer.sessionId, offer.rule, offer.label);
-        appendLog(u"Always allowed in this chat: %1"_s.arg(m_chat->toolTitle(m_permissionParams.value(requestKey).value(u"toolCall").toObject().value(u"toolCallId").toString())));
-        // Requests for the same thing already waiting (calls side by side).
-        for (auto other = m_chatAllowOffers.cbegin(); other != m_chatAllowOffers.cend(); ++other) {
-            if (other->sessionId == offer.sessionId && other->rule == offer.rule) {
-                alsoAllowed << other.key();
+        for (qsizetype i = 0; i < offer.rules.size(); ++i) {
+            if (isChatAllow) {
+                AllowRules::addChatRule(offer.sessionId, offer.rules.at(i), offer.labels.value(i));
+            } else {
+                AllowRules::addProjectRule(offer.project, offer.agent, offer.rules.at(i), offer.labels.value(i));
             }
         }
-    } else if (isProjectAllow) {
-        answer = offer.allowOnce;
-        AllowRules::addProjectRule(offer.project, offer.agent, offer.rule, offer.label);
-        appendLog(u"Always allowed in this project: %1"_s.arg(m_chat->toolTitle(m_permissionParams.value(requestKey).value(u"toolCall").toObject().value(u"toolCallId").toString())));
+        appendLog(u"Always allowed in this %1: %2"_s.arg(isChatAllow ? u"chat"_s : u"project"_s, offer.labels.join(u", "_s)));
+        // Requests now covered that are already waiting (calls side by side),
+        // answered with the same choice.
         for (auto other = m_chatAllowOffers.cbegin(); other != m_chatAllowOffers.cend(); ++other) {
-            if (other->project == offer.project && other->agent == offer.agent && other->rule == offer.rule) {
+            const bool sameScope = isChatAllow ? other->sessionId == offer.sessionId
+                                               : other->allowProject && other->project == offer.project && other->agent == offer.agent;
+            if (!sameScope) {
+                continue;
+            }
+            const QStringList allowed = isChatAllow ? AllowRules::chatKeys(other->sessionId) : AllowRules::projectKeys(other->project, other->agent);
+            if (std::all_of(other->rules.cbegin(), other->rules.cend(), [&](const QString &k) { return allowed.contains(k); })) {
                 alsoAllowed << other.key();
             }
         }

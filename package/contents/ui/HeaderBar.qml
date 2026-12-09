@@ -414,6 +414,9 @@ RowLayout {
 
     Kirigami.Dialog {
         id: allowedDialog
+        // Sized against the window, not the header bar it's declared in, which
+        // left no height for its list.
+        parent: QQC2.Overlay.overlay
         title: i18n("Always allowed here")
         standardButtons: Kirigami.Dialog.Close
         preferredWidth: Kirigami.Units.gridUnit * 24

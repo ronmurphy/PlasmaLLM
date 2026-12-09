@@ -309,27 +309,79 @@ Item {
                 s(0).respondPermission(root.lastPermKey, "deny");
             } },
             { until: () => root.turnsDone === 18, then: () => {
-                // Command rules key on rawInput.CommandLine, not a truncated title.
+                // Command rules read rawInput.CommandLine, not a truncated title, and cover its start.
                 s(0).sendPrompt("ask-cmd Run git...|git status --short", []);
             } },
             { until: () => s(0).pendingPermissionCount === 1, then: () => {
+                const menuBtns = root.findAll(win.contentItem, c => c.objectName === "alwaysAllowMenuButton" && c.visible, []);
+                check(menuBtns.length === 1 && menuBtns[0].text === "Always allow git status … ▾",
+                      "a command's Always allow names how it starts", menuBtns.map(b => b.text));
                 s(0).respondPermission(root.lastPermKey, "plasmallm-allow-in-project");
             } },
             { until: () => root.turnsDone === 19, then: () => {
+                const rules = allowRules.rulesForProject(s(0).projectDir, s(0).agentId);
+                check(rules.some(r => r.label === "git status …"), "the project rule is saved by its start",
+                      JSON.stringify(rules));
                 s(0).sendPrompt("ask-cmd Run git...|git status --porcelain", []);
             } },
+            { until: () => root.turnsDone === 20, then: () => {
+                check(s(0).pendingPermissionCount === 0, "another command with the same start is allowed without asking");
+                s(0).sendPrompt("ask-cmd Run git...|git log --oneline", []);
+            } },
             { until: () => s(0).pendingPermissionCount === 1, then: () => {
-                check(true, "different CommandLine with same truncated title still asks");
+                check(true, "a command with another start, behind the same truncated title, still asks");
                 s(0).respondPermission(root.lastPermKey, "deny");
             } },
-            { until: () => root.turnsDone === 20, then: () => {
-                s(0).sendPrompt("ask-cmd Run git...|git status --short", []);
-            } },
             { until: () => root.turnsDone === 21, then: () => {
-                check(s(0).pendingPermissionCount === 0, "exact same CommandLine auto-allows from saved rule");
-                s(0).sendPrompt("refuse-next-mode", []); // the mock refuses the next mode change
+                s(0).sendPrompt("ask-cmd Run git...|git status && git log -1", []);
+            } },
+            { until: () => s(0).pendingPermissionCount === 1, then: () => {
+                const menuBtns = root.findAll(win.contentItem, c => c.objectName === "alwaysAllowMenuButton" && c.visible, []);
+                check(menuBtns.length === 1 && menuBtns[0].text === "Always allow git status …, git log … ▾",
+                      "a chained command asks for every part's start", menuBtns.map(b => b.text));
+                s(0).respondPermission(root.lastPermKey, "plasmallm-allow-in-chat");
             } },
             { until: () => root.turnsDone === 22, then: () => {
+                const rules = allowRules.rulesForChat(s(0).sessionId);
+                check(rules.some(r => r.label === "git log …") && rules.some(r => r.label === "git status …"),
+                      "each part's start is saved as its own rule", JSON.stringify(rules));
+                s(0).sendPrompt("ask-cmd Run git...|git log -3 | git status", []);
+            } },
+            { until: () => root.turnsDone === 23, then: () => {
+                check(s(0).pendingPermissionCount === 0, "parts allowed in the chat and in the project together are allowed");
+                s(0).sendPrompt("ask-cmd Run git...|git status && rm -rf build", []);
+            } },
+            { until: () => s(0).pendingPermissionCount === 1, then: () => {
+                const menuBtns = root.findAll(win.contentItem, c => c.objectName === "alwaysAllowMenuButton" && c.visible, []);
+                check(menuBtns.length === 1 && menuBtns[0].text === "Always allow this command ▾",
+                      "a command with rm is offered only as written, and asks", menuBtns.map(b => b.text));
+                s(0).respondPermission(root.lastPermKey, "plasmallm-allow-in-chat");
+            } },
+            { until: () => root.turnsDone === 24, then: () => {
+                s(0).sendPrompt("ask-cmd Run git...|git status && rm -rf build", []);
+            } },
+            { until: () => root.turnsDone === 25, then: () => {
+                check(s(0).pendingPermissionCount === 0, "the same command as written is then allowed without asking");
+                s(0).sendPrompt("ask-cmd Run git...|git status && rm -rf other", []);
+            } },
+            { until: () => s(0).pendingPermissionCount === 1, then: () => {
+                check(true, "but not another rm");
+                s(0).respondPermission(root.lastPermKey, "deny");
+            } },
+            { until: () => root.turnsDone === 26, then: () => {
+                s(0).sendPrompt("ask-cmd Run python3...|python3 -c 'print(1)'", []);
+            } },
+            { until: () => s(0).pendingPermissionCount === 1, then: () => {
+                const menuBtns = root.findAll(win.contentItem, c => c.objectName === "alwaysAllowMenuButton" && c.visible, []);
+                const always = root.findAll(win.contentItem, c => typeof c.text === "string" && c.text.indexOf("Always allow") === 0 && c.visible, []);
+                check(menuBtns.length === 0 && always.length === 0, "a script written into the command gets no Always allow",
+                      always.map(b => b.text));
+                s(0).respondPermission(root.lastPermKey, "deny");
+            } },
+            { until: () => root.turnsDone === 27, then: () => {
+                s(0).sendPrompt("refuse-next-mode", []); // the mock refuses the next mode change
+            } },
+            { until: () => root.turnsDone === 28, then: () => {
                 s(0).setConfigOption("mode", "auto");
             } },
             { until: () => s(0).chat.transcript().indexOf("Could not change the setting") >= 0, then: () => {
@@ -341,7 +393,7 @@ Item {
                 check(true, "and the app doesn't believe in that auto: note_send still asks");
                 s(0).respondPermission(root.lastPermKey, "deny");
             } },
-            { until: () => root.turnsDone === 23, then: () => {
+            { until: () => root.turnsDone === 29, then: () => {
                 Qt.quit();
             } },
         ];
@@ -405,7 +457,7 @@ def check_antigravity_logs(work, text):
     summary = open(summary_path).read() if os.path.exists(summary_path) else ""
     check("read_file" in summary and "run_command" in summary and "mcp_plasmallm_screenshot" in summary,
           "diagnostic log summary names Antigravity tools", summary)
-    check("git 4" in summary and "grep 1" in summary and "make 1" in summary,
+    check("git 11" in summary and "grep 1" in summary and "make 1" in summary and "rm 3" in summary,
           "diagnostic log summary counts programs from rawInput.CommandLine", summary)
 
 

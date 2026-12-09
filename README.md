@@ -771,8 +771,14 @@ that. The groups are in `src/agenttoolrules.cpp`. An agent whose
 approvals have no "Always allow" (Antigravity's offer only Allow and Deny)
 gets the app's own "Always allow … ▾" menu with two scopes: "in this chat"
 and "in this project (every chat)" (except `restart_app`, which always
-asks). The app answers later requests for the same tool (for a command, the
-same command as written) itself and saves the rules in
+asks). The app answers later requests for the same tool itself. For a
+command, the rule covers how it starts ("Always allow git commit …" allows
+every later `git commit`), and each part of a chained command needs its own;
+a command whose start would promise too much (rm, sudo, git push,
+`git commit --amend`, curl, a command substitution or output to a file) is
+allowed only as written, and a script written into the command
+(`python3 -c`, several lines) gets no "Always allow" at all
+(`src/commandstart.*`). The rules are saved in
 `~/.local/share/plasmallm/allow-rules.json` so they last across restarts
 (unused chat rules are dropped after 30 days). Saved rules can be removed
 from the chat's ⋮ menu ("Always allowed here…") or in Settings → Agents.
@@ -1207,6 +1213,10 @@ another chat, told to every device on the chat and kept; the card in a later
 device's history at its place, as marked now, and with the earlier page when
 it asked for the last messages only; then Undo.
 
+`build/bin/commandstart_test` (from `src/tests`, run by `run_all.py` as
+`commandstart`) tests which commands an "Always allow" can cover by how they
+start, which only as written, and which not at all, without the app.
+
 `build/bin/codemap_test` (from `src/codemap/tests`, run by `run_all.py` as
 `codemap`) tests the code map without the app: every test of Kognit's
 outline, imports, called-for-you and map, ported with the same inputs and
@@ -1609,6 +1619,8 @@ src/                       C++ QML plugin (io.github.plasmallm.backend); Qt only
   tokenlog.*               what each turn used: its real counts, cost and tools' results by size, a line a turn in <data>/plasmallm/tokens
   agentjournal.cpp         the project journal in the app: journal_write and journal_read, the reminder, the entry handed back
   agenttoolrules.cpp       the app's tools in groups, and the check that the agent reads only of tools it has
+  commandstart.*           how a shell command starts ("git commit"), for an "Always allow" covering every such command
+  tests/                   its test (commandstart_test)
   pixelpeople.*            the agents' pixel people: the pixel_person tool, people.json, Settings' list
   agentkeys.*              API keys per agent (Settings → Keys, keys.json), given to the agent as environment variables
   pixelsprites.*           drawing them, as DroidACP does (a port of its PixelPeople.kt), and the PixelPerson QML item

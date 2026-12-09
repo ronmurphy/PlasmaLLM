@@ -60,6 +60,7 @@ target_sources(plasmallmbackend PRIVATE
     pixelpeople.cpp pixelpeople.h
     agentkeys.cpp agentkeys.h
     allowrules.cpp allowrules.h
+    commandstart.cpp commandstart.h
     pixelsprites.cpp pixelsprites.h
     appstatus.cpp appstatus.h
     qtmessages.cpp qtmessages.h
@@ -92,5 +93,10 @@ target_link_libraries(plasmallmbackend PRIVATE
     Qt::Quick
     Qt::WebSockets
 )
+
+# CommandStart's test (tests/commandstart_test.cpp), with the code map's small runner.
+add_executable(commandstart_test codemap/tests/main.cpp tests/commandstart_test.cpp commandstart.cpp)
+target_include_directories(commandstart_test PRIVATE codemap/tests ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(commandstart_test PRIVATE Qt::Core)
 
 ecm_finalize_qml_module(plasmallmbackend DESTINATION ${KDE_INSTALL_QMLDIR})

@@ -1517,8 +1517,8 @@ private:
         QString sessionId;
         QString project;
         QString agent;
-        QString rule; // what it covers (chatAllowRule)
-        QString label; // shown in "Always allowed here" and Settings
+        QStringList rules; // what it covers (chatAllowRule): a tool, a command, or a command's starts
+        QStringList labels; // each rule's, shown in "Always allowed here" and Settings
         QString allowOnce; // the agent's Allow, which answers it
         bool allowProject = false;
     };
