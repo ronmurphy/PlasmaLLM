@@ -9,6 +9,7 @@
 
 #include <QFileInfo>
 #include <QJsonArray>
+#include <QRegularExpression>
 
 #include <algorithm>
 
@@ -18,13 +19,16 @@ namespace
 {
 constexpr int MaxDetail = 80;
 
-// MCP tools ("mcp__<server>__<tool>" or Antigravity's "Run mcp_<server>_<tool>"):
-// "tool · server" reads better.
+// MCP tools ("mcp__<server>__<tool>", Claude's adapter from 0.119 "<server>:
+// <tool>", or Antigravity's "Run mcp_<server>_<tool>"): "tool · server" reads better.
 QString readableTitle(const QString &title)
 {
     QString text = title.simplified();
+    static const QRegularExpression named(u"^([A-Za-z0-9_.-]+): ([A-Za-z0-9_-]+)$"_s);
     if (const auto [server, tool] = ToolNames::splitMcpToolName(text); !server.isEmpty()) {
         text = QString(tool).replace(u'_', u' ') + u" · "_s + server;
+    } else if (const QRegularExpressionMatch m = named.match(text); m.hasMatch()) {
+        text = m.captured(2).replace(u'_', u' ') + u" · "_s + m.captured(1);
     }
     return text.size() > MaxDetail ? text.left(MaxDetail - 1) + u'…' : text;
 }

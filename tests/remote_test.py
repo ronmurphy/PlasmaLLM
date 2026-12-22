@@ -80,7 +80,7 @@ Item {
             return;
         }
         win = component.createObject(null);
-        steps = @STAGE@ === 1 ? switching() : @STAGE@ === 2 ? afterRestart() : cantTurnOn();
+        steps = @STAGE@ === 1 ? switching() : @STAGE@ === 2 ? afterRestart() : @STAGE@ === 3 ? cantTurnOn() : startedByAgent();
     }
     Connections {
         target: win && win.tabList.length > 0 ? root.s() : null
@@ -206,6 +206,20 @@ Item {
         ];
     }
 
+    // Claude's adapter from 0.119 starts Remote Control with a chat when Claude
+    // Code asks for it, and says so in a notice.
+    function startedByAgent() {
+        return [
+            { until: () => ready() && s().remoteControl, then: () => {
+                check(s().remoteControlUrl === "https://claude.ai/code/session_mock",
+                      "Remote Control the agent started with a new chat turns the switch on, with its link: " + s().remoteControlUrl);
+                check(!tab().remoteWanted, "without counting as the user's choice");
+                say("done");
+                Qt.quit();
+            } },
+        ];
+    }
+
     function cantTurnOn() {
         return [
             { until: () => ready() && said("Could not start Remote Control"), then: () => { root.mark = Date.now(); } },
@@ -224,14 +238,14 @@ Item {
 check = pt.check
 
 
-def run_stage(work, stage, args, env):
+def run_stage(work, stage, args, env, config="preview.conf"):
     harness = os.path.join(work, f"harness{stage}.qml")
     with open(harness, "w") as f:
         f.write(HARNESS.replace("@STAGE@", str(stage)).replace("@ROOT@", ROOT).replace("@WORK@", work)
                 .replace("@CHAT@", CHAT).replace("@URL@", URL).replace("@FROM_APP@", FROM_APP))
     log = os.path.join(work, f"stage{stage}.log")
     out = open(log, "w")
-    app = subprocess.Popen(["timeout", "120", pt.PREVIEW, "--config", os.path.join(work, "preview.conf"), "--verbose",
+    app = subprocess.Popen(["timeout", "120", pt.PREVIEW, "--config", os.path.join(work, config), "--verbose",
                             "--command", f"{sys.executable} {os.path.join(ROOT, 'tests', 'mock_agent.py')}", "--qml", harness] + args,
                            env=env, stdout=out, stderr=subprocess.STDOUT, cwd=ROOT)
     return app, log
@@ -409,6 +423,13 @@ def main():
         app.wait(90)
         results(log)
         check(saved_tabs(config)[0].get("remote") is True, "still saved as wanted")
+
+        print("Started by the agent with a new chat")
+        with open(os.path.join(work, "auto.conf"), "w") as f:
+            f.write("[%General]\nautoStart=true\nresumeLastChat=false\nnotifyOnPermission=false\nnotifyOnFinish=false\n")
+        app, log = run_stage(work, 4, ["--cwd", alpha], dict(env, MOCK_REMOTE_AUTO="1"), "auto.conf")
+        app.wait(90)
+        results(log)
     except (AssertionError, TimeoutError, subprocess.TimeoutExpired) as e:
         print(f"FAILED after {pt.passed} checks: {e}\nThe run's folder: {work}")
         sys.exit(1)

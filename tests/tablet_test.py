@@ -140,6 +140,9 @@ def run(work, project, log):
           "the agent gets the tablet server with tool lists 1 and 2 and the file tools, without a tablet", text)
     check("No tablet is connected" in text, "a call without a tablet fails at once, saying why", text)
     check("offers its tablet" not in phone_notes("offers its tablet"), "a protocol-1 companion's declaration is ignored")
+    opened = finish(prompt("tool read_log " + json.dumps({"source": "protocol", "contains": '"mcpServers"', "lines": 5})))
+    check(opened.count("Bearer <token>") >= 2 and not re.search(r"Bearer [0-9a-f]{8}", opened),
+          "read_log hides every tool server's key, the tablet's too", opened[:900])
 
     print("The tablet offers its tools")
     tablet = Phone(OWN_TABLET, "tablet")

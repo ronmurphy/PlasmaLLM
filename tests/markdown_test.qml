@@ -95,7 +95,18 @@ Item {
         } else {
             console.log("ok   a multi-line title fits its label");
         }
-        const total = cases.length + wholeCases.length + 1;
+        // MCP tools' card titles, in both of Claude's adapters' forms.
+        const titles = [["mcp__plasmallm__read_log", "read log · plasmallm"], ["plasmallm: read_log", "read log · plasmallm"],
+                        ["ls -la", "ls -la"], ["git commit -m \"fix: tabs\"", "git commit -m \"fix: tabs\""]];
+        for (const [raw, shown] of titles) {
+            if (Utils.toolTitle(raw) !== shown) {
+                failed++;
+                console.log("FAIL tool title", JSON.stringify(raw), "shown as", JSON.stringify(Utils.toolTitle(raw)));
+            } else {
+                console.log("ok   tool title", JSON.stringify(raw));
+            }
+        }
+        const total = cases.length + wholeCases.length + 1 + titles.length;
         console.log(failed ? failed + " of " + total + " failed" : "All " + total + " passed");
         Qt.exit(failed ? 1 : 0);
     }

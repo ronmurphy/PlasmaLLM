@@ -285,7 +285,8 @@ function oneLine(text) {
 }
 
 // A tool call's title as shown on its card: Claude names MCP tools
-// "mcp__<server>__<tool>", which reads better as "<tool> · <server>".
+// "mcp__<server>__<tool>" (its adapter from 0.119 "<server>: <tool>"), which
+// reads better as "<tool> · <server>".
 function toolTitle(title) {
     const t = title || "";
     if (t.startsWith("mcp__")) {
@@ -294,6 +295,10 @@ function toolTitle(title) {
         if (separator > 0) {
             return rest.slice(separator + 2).replace(/_/g, " ") + " · " + rest.slice(0, separator);
         }
+    }
+    const named = /^([A-Za-z0-9_.-]+): ([A-Za-z0-9_-]+)$/.exec(t);
+    if (named) {
+        return named[2].replace(/_/g, " ") + " · " + named[1];
     }
     return t;
 }

@@ -169,6 +169,16 @@ ColumnLayout {
             input.text = "";
             return;
         }
+        // "/clear", "/reset" or "/new": a new chat, as in Claude Code, whose
+        // adapter from 0.119 refuses them ("would start a new conversation
+        // that this session can't follow"). Sent as typed when it offers them.
+        if (/^\/(clear|reset|new)\s*$/.test(input.text) && attachments.length === 0 && !session.busy
+                && session.agentId === "claude-acp"
+                && !session.availableCommands.some(c => ["clear", "reset", "new"].indexOf(c.name) >= 0)) {
+            session.newSession();
+            input.text = "";
+            return;
+        }
         // "/all …": to every tab's agent, even while this one works (it gets
         // it when its turn ends).
         // "/all message" to every tab's agent, "/msg plasmaLLM DroidACP
@@ -480,12 +490,25 @@ ColumnLayout {
                 QQC2.TextArea {
                     id: input
                     // Named after the project: with several open, which agent this is.
-                    placeholderText: !composer.session.busy
+                    readonly property string fullHint: !composer.session.busy
                                      ? i18n("Ask the agent in %1…  (/ for commands · Enter to send · Shift+Enter for a new line)",
                                             FileUtils.fileName(composer.session.workingDirectory))
                                      : composer.session.canSteer
                                      ? i18n("Tell the agent something while it works…  (Enter to send · Esc to stop)")
                                      : i18n("Write your next message…  (it's sent when the turn ends · Esc to stop)")
+                    readonly property string shortHint: !composer.session.busy
+                                     ? i18n("Ask the agent in %1…", FileUtils.fileName(composer.session.workingDirectory))
+                                     : composer.session.canSteer ? i18n("Tell the agent something while it works…")
+                                     : i18n("Write your next message…")
+                    // The keys' tips only when they fit: in a narrow chat they
+                    // made the box's contents wider than the box. Measured
+                    // against the box, whose width doesn't follow this text.
+                    placeholderText: hintMetrics.advanceWidth <= frame.width - leftPadding - rightPadding ? fullHint : shortHint
+                    TextMetrics {
+                        id: hintMetrics
+                        font: input.font
+                        text: input.fullHint
+                    }
                     wrapMode: TextEdit.Wrap
                     background: Item {}
                     onTextChanged: composer.absorbNames()
@@ -533,10 +556,63 @@ ColumnLayout {
             }
 
             RowLayout {
+                id: buttonRow
                 Layout.fillWidth: true
                 spacing: Kirigami.Units.smallSpacing
+                // To…, then Stop and Send, lose their words (tool tips say
+                // them) when the row is too narrow for them, and the mode and
+                // model boxes shrink, so nothing is drawn outside the box.
+                readonly property real wideWidth: {
+                    let width = 0;
+                    let count = 0;
+                    for (const item of [attachButton, modeCombo, modelCombo, remoteButton, moreOptionsButton]) {
+                        if (item.visible) {
+                            width += item.implicitWidth;
+                            ++count;
+                        }
+                    }
+                    for (const pair of [[toButton, toRuler], [stopButton, stopRuler], [sendButton, sendRuler]]) {
+                        if (pair[0].visible) {
+                            width += pair[1].implicitWidth;
+                            ++count;
+                        }
+                    }
+                    return width + spacing * count;
+                }
+                readonly property real toSaving: toButton.visible ? toRuler.implicitWidth - toIconRuler.implicitWidth : 0
+                readonly property bool toIconOnly: frame.width > 0 && frame.width < wideWidth
+                readonly property bool iconsOnly: frame.width > 0 && frame.width < wideWidth - toSaving
+                readonly property int buttonDisplay: iconsOnly ? QQC2.AbstractButton.IconOnly : QQC2.AbstractButton.TextBesideIcon
+
+                // The buttons with their words, never shown: their widths.
+                QQC2.Button {
+                    id: toRuler
+                    visible: false
+                    icon.name: toButton.icon.name
+                    text: toButton.text
+                }
+                QQC2.Button {
+                    id: toIconRuler
+                    visible: false
+                    icon.name: toButton.icon.name
+                    text: toButton.text
+                    display: QQC2.AbstractButton.IconOnly
+                }
+                QQC2.Button {
+                    id: stopRuler
+                    visible: false
+                    icon.name: stopButton.icon.name
+                    text: stopButton.text
+                }
+                QQC2.Button {
+                    id: sendRuler
+                    visible: false
+                    icon.name: sendButton.icon.name
+                    text: sendButton.text
+                }
 
                 QQC2.ToolButton {
+                    id: attachButton
                     icon.name: "mail-attachment"
                     text: i18n("Attach files")
                     display: QQC2.AbstractButton.IconOnly
@@ -547,20 +623,29 @@ ColumnLayout {
                 }
 
                 ConfigCombo {
+                    id: modeCombo
                     visible: composer.modeOption !== null || composer.session.modes.length > 1
                     session: composer.session
                     option: composer.modeOption
                     useModes: composer.modeOption === null
+                    Layout.fillWidth: true
+                    Layout.maximumWidth: implicitWidth
+                    Layout.minimumWidth: Kirigami.Units.gridUnit * 3
                 }
 
                 ConfigCombo {
+                    id: modelCombo
                     visible: composer.modelOption !== null
                     session: composer.session
                     option: composer.modelOption
+                    Layout.fillWidth: true
+                    Layout.maximumWidth: implicitWidth
+                    Layout.minimumWidth: Kirigami.Units.gridUnit * 3
                 }
 
                 // Remote Control is on: this chat can be carried on in the Claude app.
                 QQC2.ToolButton {
+                    id: remoteButton
                     objectName: "remoteControlOn"
                     visible: composer.session.remoteControl
                     icon.name: "network-connect"
@@ -682,6 +767,7 @@ ColumnLayout {
                     visible: composer.session.noteBoard !== null && composer.tabCount > 1
                     icon.name: "mail-forward"
                     text: i18n("To…")
+                    display: buttonRow.toIconOnly ? QQC2.AbstractButton.IconOnly : QQC2.AbstractButton.TextBesideIcon
                     onClicked: toPopup.opened ? toPopup.close() : toPopup.open()
                     QQC2.ToolTip.text: i18n("Send this message to other tabs")
                     QQC2.ToolTip.visible: hovered && !toPopup.opened
@@ -744,18 +830,25 @@ ColumnLayout {
                 }
 
                 QQC2.Button {
+                    id: stopButton
                     visible: composer.session.busy
                     icon.name: "media-playback-stop"
                     text: i18n("Stop")
+                    display: buttonRow.buttonDisplay
                     onClicked: composer.session.cancel()
+                    QQC2.ToolTip.text: text
+                    QQC2.ToolTip.visible: hovered && buttonRow.iconsOnly
+                    QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
                 }
                 // While the agent works: into its turn, or for when it ends.
                 QQC2.Button {
+                    id: sendButton
                     icon.name: "document-send"
                     text: i18n("Send")
+                    display: buttonRow.buttonDisplay
                     enabled: input.text.trim().length > 0 || composer.attachments.length > 0
                     onClicked: composer.send()
-                    QQC2.ToolTip.text: !composer.session.busy ? ""
+                    QQC2.ToolTip.text: !composer.session.busy ? (buttonRow.iconsOnly ? text : "")
                                       : composer.session.canSteer ? i18n("Send it into the agent's turn: it reads it before its next step")
                                       : i18n("Send it when the agent's turn ends")
                     QQC2.ToolTip.visible: hovered && QQC2.ToolTip.text.length > 0

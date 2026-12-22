@@ -167,6 +167,11 @@ scripts/run.sh --resume none           # the tabs start new chats instead of the
 scripts/run.sh --resume <session id>   # that saved chat in front (in a new tab if none has it)
 ```
 
+`scripts/run-next.sh` opens a second window beside the usual one, to try
+another version of Claude's adapter: its own settings, tabs, agents' notes
+and phone port (8767). The top of the script says how to install that
+adapter apart from yours.
+
 The window loads its QML straight from this folder, so after pulling changes
 you just run the script again: no `sudo`, nothing to install.
 `scripts/add-launcher.sh` adds a **Plasma LLM** entry to your
@@ -1104,6 +1109,11 @@ It gets the app's tools over HTTP MCP when it takes that, else through
 `plasmallm-mcp-bridge` (see Agent tools).
 History needs an agent that can list and load sessions (`session/list`,
 `session/load`); with other agents it says so and every chat starts new.
+Claude's adapter from 0.115 on replays a chat's whole history when it loads
+one, which can take minutes for a long chat. With those versions the app
+opens the chat with `session/resume` (nothing replayed) and shows it from
+Claude's own transcript, from the last compaction on, with a line saying
+that earlier messages aren't shown.
 
 ### Security and privacy notes
 
@@ -1279,6 +1289,12 @@ latest title, mode, commands, plan and context bar from before them; earlier
 pages come marked until the first message; bad cursors are refused; "all"
 comes with its total; a page stops at about 4 MB; and in a 40 MB chat a
 ping's pong comes early, not behind the history.
+
+`tests/resume_test.py` tests opening a chat with `session/resume`: the mock
+replays nothing, and the messages, thinking and tool calls come from a
+transcript, from its last compaction on; without one the chat opens empty but
+works. It also checks that a new chat asks for Manual, as before adapter
+0.119, unless Claude's settings name a starting mode.
 
 `tests/tablet_test.py` tests the tablet tools the same way: a fake tablet
 companion offers its tools and answers `mcp/message` as DroidACP would, and

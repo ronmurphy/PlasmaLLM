@@ -82,6 +82,11 @@ TITLE_WHOLE = "--title-whole-message" in sys.argv
 REMINDER = "<system-reminder>"
 # --agent-name NAME: another agent (a tab with another agent, in tests).
 AGENT_NAME = sys.argv[sys.argv.index("--agent-name") + 1] if "--agent-name" in sys.argv[:-1] else "mock-agent"
+# --resume: offers session/resume, which opens a saved chat without replaying it
+# (as Claude's adapter does; from 0.115 on, its session/load replays everything).
+RESUME = "--resume" in sys.argv
+# --options: takes configOptions on session/new (sessionCapabilities.options), as Claude's adapter 0.119.
+OPTIONS = "--options" in sys.argv
 STORE_PATH = os.environ.get("MOCK_ACP_STORE") or os.path.join(tempfile.gettempdir(), "plasmallm-mock-acp-sessions.json")
 PAGE_SIZE = 3  # small, so the client's paging gets exercised
 # MOCK_LIST_HIDE: chat ids session/list leaves out, as if past the pages a client reads.
@@ -1497,7 +1502,7 @@ def log_session_meta(method, params):
     with (its _meta), one JSON line each."""
     if os.environ.get("MOCK_SESSION_META_LOG"):
         with open(os.environ["MOCK_SESSION_META_LOG"], "a") as f:
-            f.write(json.dumps({"method": method, "_meta": params.get("_meta")}) + "\n")
+            f.write(json.dumps({"method": method, "_meta": params.get("_meta"), "configOptions": params.get("configOptions")}) + "\n")
 
 def handle(msg):
     global cancelled, current, remote_cancelled
@@ -1509,7 +1514,8 @@ def handle(msg):
             "protocolVersion": 1,
             "agentCapabilities": {"loadSession": True, "mcpCapabilities": {"http": HTTP_MCP, "sse": False},
                                   "promptCapabilities": {"image": True, "audio": False, "embeddedContext": True},
-                                  "sessionCapabilities": {"close": {}, "list": {},
+                                  "sessionCapabilities": {"close": {}, "list": {}, **({"resume": {}} if RESUME else {}),
+                                                          **({"options": {}} if OPTIONS else {}),
                                                           **({"systemPrompt": {"mode": {"override": {}}}} if SYSTEM_PROMPT else {})}},
             "authMethods": [],
             "agentInfo": {"name": AGENT_NAME, "title": AGENT_NAME.replace("-", " ").title(), "version": "0.0.2"},
@@ -1528,9 +1534,18 @@ def handle(msg):
                 f.write("".join(b.get("text", "") for b in params["systemPrompt"].get("content", [])))
         # Like Claude Code, a chat is only saved once it has a message.
         session_options[sid] = fresh_options()
-        send({"jsonrpc": "2.0", "id": mid, "result": {"sessionId": sid, "modes": MODES, "configOptions": session_options[sid]}})
+        modes = MODES
+        for entry in (params.get("configOptions") or []) if OPTIONS else []:
+            if entry.get("configId") == "mode":
+                modes = dict(MODES, currentModeId=entry.get("value"))
+        send({"jsonrpc": "2.0", "id": mid, "result": {"sessionId": sid, "modes": modes, "configOptions": session_options[sid]}})
         update(sid, {"sessionUpdate": "available_commands_update", "availableCommands": COMMANDS}, record=False)
-    elif method == "session/load":
+        if os.environ.get("MOCK_REMOTE_AUTO"):
+            # As Claude's adapter 0.119 when Claude Code starts Remote Control with the chat.
+            update(sid, {"sessionUpdate": "notice", "severity": "info", "title": "Remote Control connected",
+                         "description": "Continue this session from claude.ai/code or the Claude mobile app: "
+                                        "https://claude.ai/code/session_mock\nRun /remote-control off to disconnect."}, record=False)
+    elif method == "session/load" or (method == "session/resume" and RESUME):
         log_session_meta(method, params)
         sid = params.get("sessionId")
         refresh_store()  # it may be a chat another tab's mock saved since this one started
@@ -1543,7 +1558,7 @@ def handle(msg):
         mine.add(sid)
         mcp_servers[sid] = params.get("mcpServers") or []
         session["guide"] = session.get("guide") or bool(params.get("systemPrompt"))
-        for upd in session["updates"]:
+        for upd in session["updates"] if method == "session/load" else []:
             update(sid, upd, record=False)
             time.sleep(float(os.environ.get("MOCK_REPLAY_DELAY", "0.002")))
         session_options[sid] = fresh_options()
@@ -1562,6 +1577,10 @@ def handle(msg):
         if offset + PAGE_SIZE < len(rows):
             result["nextCursor"] = f"offset:{offset + PAGE_SIZE}"
         send({"jsonrpc": "2.0", "id": mid, "result": result})
+    elif method == "session/prompt" and prompt_text(params).strip() == "quota":
+        # As Claude's adapter 0.119 fails a turn over the plan's limit.
+        send({"jsonrpc": "2.0", "id": mid, "error": {"code": -32003, "message": "Quota exceeded", "data": {
+            "resetsAt": "2026-12-22T23:30:00Z", "errorKind": "rate_limit", "rateLimit": {"status": "rejected"}}}})
     elif method == "session/prompt" and re.fullmatch(r"busy \d+(\.\d+)?( \d+)?", prompt_text(params).split("\n")[0]):
         busy_turns[params["sessionId"]] = {"cancel": threading.Event()}
         words = prompt_text(params).split("\n")[0].split()

@@ -8,6 +8,7 @@
 #include "phonehost.h"
 #include "qtmessages.h"
 #include "chatmemory.h"
+#include "claudehistory.h"
 #include "claudesessions.h"
 #include "fileutils.h"
 #include "jsonrpcpeer.h"
@@ -50,6 +51,7 @@
 #include <QUuid>
 #include <QThread>
 #include <QUrl>
+#include <QVersionNumber>
 #include <algorithm>
 
 using namespace Qt::StringLiterals;
@@ -1414,6 +1416,8 @@ void AgentSession::initialize()
             m_canCloseSession = sessionCaps.value(u"close").isObject();
             m_canListSessions = sessionCaps.value(u"list").isObject();
             m_canLoadSessions = caps.value(u"loadSession").toBool();
+            m_canResumeSessions = sessionCaps.value(u"resume").isObject();
+            m_supportsInitialOptions = sessionCaps.value(u"options").isObject();
             m_supportsSystemPrompt = sessionCaps.value(u"systemPrompt").isObject();
             m_supportsHttpMcp = caps.value(u"mcpCapabilities").toObject().value(u"http").toBool();
             // Claude's adapter takes messages in the middle of a turn (sendUrgent).
@@ -1786,6 +1790,36 @@ void AgentSession::sessionBecameReady()
     Q_EMIT chatReady();
 }
 
+namespace
+{
+// Whether one of Claude Code's settings files (the user's, the project's and
+// its local one, the machine's managed one) names the mode a chat starts in.
+bool claudeSettingsNameStartMode(const QString &cwd)
+{
+    const QString config = qEnvironmentVariable("CLAUDE_CONFIG_DIR");
+    const QStringList files{
+        (config.isEmpty() ? QDir::homePath() + u"/.claude"_s : config) + u"/settings.json"_s,
+        cwd + u"/.claude/settings.json"_s,
+        cwd + u"/.claude/settings.local.json"_s,
+#if defined(Q_OS_MACOS)
+        u"/Library/Application Support/ClaudeCode/managed-settings.json"_s,
+#elif defined(Q_OS_WIN)
+        u"C:/Program Files/ClaudeCode/managed-settings.json"_s,
+#else
+        u"/etc/claude-code/managed-settings.json"_s,
+#endif
+    };
+    for (const QString &path : files) {
+        QFile file(path);
+        if (file.open(QIODevice::ReadOnly)
+            && !QJsonDocument::fromJson(file.read(4 * 1024 * 1024)).object().value(u"permissions").toObject().value(u"defaultMode").toString().isEmpty()) {
+            return true;
+        }
+    }
+    return false;
+}
+}
+
 void AgentSession::createNewSession()
 {
     setStatus(CreatingSession);
@@ -1799,6 +1833,12 @@ void AgentSession::createNewSession()
         params.insert(u"systemPrompt"_s, systemPromptParam());
     }
     addSessionMeta(params);
+    // Claude's adapter from 0.119 starts a new chat in Auto when Claude's
+    // settings name no starting mode; 0.100 started it in Manual, as the app's
+    // chats always have, so that's asked for (a reopened chat keeps its own).
+    if (m_supportsInitialOptions && m_agentId == u"claude-acp"_s && !claudeSettingsNameStartMode(effectiveCwd())) {
+        params.insert(u"configOptions"_s, QJsonArray{QJsonObject{{u"configId"_s, u"mode"_s}, {u"value"_s, u"default"_s}}});
+    }
     m_peer->sendRequest(
         u"session/new"_s,
         params,
@@ -1879,16 +1919,23 @@ void AgentSession::loadStoredSession(const QString &sessionId, bool automatic)
     }
     addSessionMeta(params);
     const qint64 started = nowMs();
+    const bool resume = opensWithoutReplay();
+    if (resume) {
+        showTranscriptHistory(sessionId, cwd);
+    }
     m_peer->sendRequest(
-        u"session/load"_s,
+        resume ? u"session/resume"_s : u"session/load"_s,
         params,
-        [this, sessionId, cwd, started](const QJsonValue &result) {
+        [this, sessionId, cwd, started, resume](const QJsonValue &result) {
             if (sessionId != m_sessionId) {
                 return; // another chat was opened meanwhile
             }
             m_chat->flushPending();
             flushNamedImages(); // the replay's last reply
-            appendLog(u"Opened chat %1: %2 items in %3 s"_s.arg(sessionId).arg(m_chat->count()).arg((nowMs() - started) / 1000.0, 0, 'f', 1));
+            appendLog(u"Opened chat %1: %2 items in %3 s%4"_s.arg(sessionId)
+                          .arg(m_chat->count())
+                          .arg((nowMs() - started) / 1000.0, 0, 'f', 1)
+                          .arg(resume ? u" (resumed: its history from Claude's transcript)"_s : QString()));
             setReplaying(false);
             m_tokenLog.chatOpened(false);
             applySessionSetup(result.toObject());
@@ -1939,6 +1986,43 @@ void AgentSession::loadStoredSession(const QString &sessionId, bool automatic)
             }
             createNewSession();
         });
+}
+
+// Claude's adapter from 0.115 on replays a chat's whole history when it is
+// opened (session/load), from before every compaction too, with no way to
+// limit it: a long chat took minutes and never opened (TASKLIST item 73).
+// session/resume replays nothing, so the chat shows Claude's own transcript
+// from the last compaction on instead. PLASMALLM_RESUME_CHATS=1 (or 0) decides
+// it for any agent, for tests and for trying it.
+bool AgentSession::opensWithoutReplay() const
+{
+    if (!m_canResumeSessions) {
+        return false;
+    }
+    const QByteArray forced = qgetenv("PLASMALLM_RESUME_CHATS");
+    if (!forced.isEmpty()) {
+        return forced == "1";
+    }
+    const QVersionNumber version = QVersionNumber::fromString(m_agentVersion);
+    return m_agentId == u"claude-acp"_s && !version.isNull() && version >= QVersionNumber(0, 115);
+}
+
+void AgentSession::showTranscriptHistory(const QString &sessionId, const QString &cwd)
+{
+    const qint64 started = nowMs();
+    const ClaudeHistory::Replay replay = ClaudeHistory::afterLastCompaction(cwd, sessionId);
+    if (replay.compacted) {
+        m_chat->appendNotice(u"info"_s, u"Earlier messages, from before the chat was compacted, aren't shown."_s);
+    } else if (replay.trimmed) {
+        m_chat->appendNotice(u"info"_s, u"Only the chat's last messages are shown."_s);
+    }
+    for (const QJsonValue &update : replay.updates) {
+        handleSessionUpdate(QJsonObject{{u"sessionId"_s, sessionId}, {u"update"_s, update}});
+    }
+    appendLog(u"Chat %1's history from Claude's transcript: %2 updates in %3 s%4"_s.arg(sessionId)
+                  .arg(replay.updates.size())
+                  .arg((nowMs() - started) / 1000.0, 0, 'f', 1)
+                  .arg(replay.found ? QString() : u" (no transcript found)"_s));
 }
 
 // ---------------------------------------------------------------- saved chats
@@ -3619,6 +3703,15 @@ void AgentSession::handleSessionUpdate(const QJsonObject &params)
         const QString title = update.value(u"title").toString();
         const QString description = update.value(u"description").toString();
         m_chat->appendNotice(severity.isEmpty() ? u"info"_s : severity, description.isEmpty() ? title : QString(title + u"\n"_s + description));
+        // Claude's adapter from 0.119 starts Remote Control with a chat when
+        // Claude Code asks for it (its remoteControlAtStartup setting): the
+        // switch follows, without counting as the user's choice to restore.
+        if (title == u"Remote Control connected"_s && m_remoteControlCommand == 0) {
+            static const QRegularExpression link(u"https?://\\S+"_s);
+            m_remoteControl = true;
+            m_remoteControlUrl = link.match(description).captured();
+            Q_EMIT remoteControlChanged();
+        }
     } else {
         appendLog(u"(session update not shown: %1)"_s.arg(type));
     }
@@ -3788,7 +3881,9 @@ void AgentSession::applyToolCall(const QJsonObject &update, bool isNew)
     bool compactSaid = false;
     if (toolName == u"compact"_s) {
         const QJsonObject facts = update.value(u"rawOutput").toObject();
-        const bool byItself = facts.value(u"trigger").toString() == u"automatic"_s;
+        // "idle": Claude's adapter from 0.119 compacting a chat left idle.
+        const QString trigger = facts.value(u"trigger").toString();
+        const bool byItself = trigger == u"automatic"_s || trigger == u"idle"_s;
         if (facts.value(u"preTokens").isDouble() && facts.value(u"postTokens").isDouble()) {
             compactSaid = true;
             patch.insert(u"title"_s,
@@ -4436,6 +4531,14 @@ QString AgentSession::describeError(int code, const QString &message, const QJso
     if (!detail.isEmpty() && detail != message) {
         text += u": "_s + detail;
     }
+    // Claude's adapter from 0.119: a turn over the plan's limit (-32003) says
+    // when it resets.
+    if (const QString resets = data.toObject().value(u"resetsAt").toString(); !resets.isEmpty() && !text.contains(u"reset"_s, Qt::CaseInsensitive)) {
+        if (const QDateTime at = QDateTime::fromString(resets, Qt::ISODateWithMs).toLocalTime(); at.isValid()) {
+            text += u" (the limit resets %1)"_s.arg(at.date() == QDate::currentDate() ? u"at "_s + QLocale().toString(at.time(), QLocale::ShortFormat)
+                                                                                      : QLocale().toString(at, QLocale::ShortFormat));
+        }
+    }
     return text;
 }
 
@@ -4593,7 +4696,10 @@ QJsonArray AgentSession::clientMcpServers()
     m_pixelPersonOffer = PixelPeople::offer(pixelPersonAgent(), effectiveCwd());
     m_dressOffered = m_dailyClothes;
     updateAgentTools();
-    const auto entry = [&bridge](const QString &name, McpServer *server, const QString &token) {
+    const auto entry = [this, &bridge](const QString &name, McpServer *server, const QString &token) {
+        if (!m_toolKeys.contains(token)) {
+            m_toolKeys.append(token);
+        }
         if (!bridge.isEmpty()) {
             // ACP's stdio server has no "type"; the token goes in the environment, out of process lists.
             return QJsonObject{
@@ -6001,8 +6107,10 @@ QString AgentSession::readLogForAgent(const QJsonObject &arguments) const
         header += u", containing \"%1\""_s.arg(contains);
     }
     QString text = header + u":\n"_s + picked.join(u'\n');
-    if (m_toolServer) {
-        text.replace(m_toolServer->token(), u"<token>"_s); // the tool server's own key
+    // The keys of the tool servers this chat was given (Plasma LLM's own, the
+    // tablet's, the device apps').
+    for (const QString &key : m_toolKeys) {
+        text.replace(key, u"<token>"_s);
     }
     return text;
 }

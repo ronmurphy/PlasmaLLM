@@ -451,7 +451,7 @@ def main():
                   and "A test warning for read_log" not in line]
         check(not errors, "no QML errors", errors[:5])
         check("STEP done" in text, "the run finished")
-        stores = glob.glob(os.path.join(work, "data", "**", "agent-notes.json"), recursive=True)
+        stores = glob.glob(os.path.join(work, "data", "**", "agent-notes*.json"), recursive=True)
         check(len(stores) == 1, "the notes are kept in a file in the app's data folder", stores)
         check(stat.S_IMODE(os.stat(stores[0]).st_mode) == 0o600, "that only the user can read")
         last_chat = [line for line in text.splitlines() if "LASTCHAT" in line]

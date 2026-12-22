@@ -320,6 +320,16 @@ Window {
     NoteBoard {
         id: agentNotes
         startTurns: config.notesStartTurns
+        // A window started with settings of its own (--config, as the Next
+        // copy beside the usual window) keeps its notes in a file of its own:
+        // two windows on one file would each write over the other's notes.
+        storePath: {
+            const name = decodeURIComponent(previewConfigUrl.toString().split("/").pop()).replace(/\.conf$/, "");
+            if (name === "" || name === "plasmallm-preview")
+                return "";
+            const data = decodeURIComponent(StandardPaths.writableLocation(StandardPaths.AppDataLocation).toString().replace(/^file:\/\//, ""));
+            return data + "/agent-notes-" + name + ".json";
+        }
     }
 
     // The agents a tab can run (TASKLIST item 8): Claude, the ACP Registry's,

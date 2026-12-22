@@ -973,6 +973,9 @@ private:
     // The `_meta` a chat starts or reopens with (Claude's options).
     void addSessionMeta(QJsonObject &params) const;
     void loadStoredSession(const QString &sessionId, bool automatic);
+    // session/resume, with the history from Claude's transcript (TASKLIST item 73).
+    bool opensWithoutReplay() const;
+    void showTranscriptHistory(const QString &sessionId, const QString &cwd);
     void applySessionSetup(const QJsonObject &result);
     // Sets the options the user picked for this agent in this folder
     // (ChatMemory::agentOptions) on a new or reopened chat, one at a time,
@@ -1347,6 +1350,9 @@ private:
     bool m_canCloseSession = false;
     bool m_canListSessions = false;
     bool m_canLoadSessions = false;
+    bool m_canResumeSessions = false;
+    // configOptions on session/new (the agent's sessionCapabilities.options).
+    bool m_supportsInitialOptions = false;
     bool m_supportsSystemPrompt = false;
     bool m_supportsHttpMcp = false;
     bool m_tabletListed = false;
@@ -1424,6 +1430,7 @@ private:
     bool m_screenshotFrugal = false;
     bool m_canRestartApp = false;
     AgentTestWindow *m_testWindow = nullptr; // made at the first ui_start
+    QStringList m_toolKeys; // the tool servers' keys, hidden in read_log's answers
     QString m_pixelPersonOffer; // the pixel_person tool this chat offers: "look", "shirt" or none (PixelPeople::offer)
     QString m_agentTerminal = QStringLiteral("ask");
     QString m_lspThreads = QStringLiteral("half");

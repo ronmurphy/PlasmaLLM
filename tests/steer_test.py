@@ -41,6 +41,7 @@ Item {
     property var win: null
     property var steps: []
     property int stepIndex: 0
+    property string clearedChat
 
     function check(ok, what) { console.log("CHECK " + (ok ? "ok" : "FAIL") + " " + what); }
     function tab(i) { return win.tabList[i]; }
@@ -143,6 +144,14 @@ Item {
             { until: () => ready(0) && said(0, "Working for 30 seconds."), then: () => {
                 check(said(0, "## You (while it worked)\n\nAlso look at the README"), "reopened, alpha's chat still marks it: " + s(0).chat.transcript().slice(-400));
                 check(count(0, "## You\n\nbusy 30") === 1, "and the prompt before it isn't");
+                // Claude's adapter from 0.119 refuses a typed /clear: it's a new chat here.
+                root.clearedChat = s(1).sessionId;
+                composer(1).setText("/clear");
+                composer(1).send();
+                check(input(1).text === "", "a typed /clear empties the message box");
+            } },
+            { until: () => ready(1) && s(1).sessionId !== "" && s(1).sessionId !== root.clearedChat, then: () => {
+                check(!said(1, "/clear") && !said(1, "Then write the tests"), "and starts a new chat, instead of going to the agent");
                 Qt.quit();
             } },
         ];

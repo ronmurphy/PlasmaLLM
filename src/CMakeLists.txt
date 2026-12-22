@@ -31,6 +31,7 @@ target_sources(plasmallmbackend PRIVATE
     jsonrpcpeer.cpp jsonrpcpeer.h
     linediff.cpp linediff.h
     livesessions.cpp livesessions.h
+    claudehistory.cpp claudehistory.h
     claudesessions.cpp claudesessions.h
     chatmemory.cpp chatmemory.h
     mcpserver.cpp mcpserver.h
