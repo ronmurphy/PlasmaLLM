@@ -66,7 +66,16 @@ Item {
     function pose(cell) { const p = find(cell, o => ("pose" in o) && ("look" in o), [])[0]; return p ? p.pose : "?"; }
     // A menu's close item (a person's "Close the Tab", or the break room's ✕ for session).
     function closer(owner, session) {
-        const menu = find(owner, o => typeof o.itemAt === "function" && ("count" in o), [])[0];
+        let menu = null;
+        if (typeof owner.offerBreak === "function") {
+            // The people share their strip's menu, set to the one it's for.
+            let s = owner.parent;
+            while (s && !(("people" in s) && ("chatTabs" in s))) s = s.parent;
+            menu = s ? find(s, o => o.objectName === "personMenu", [])[0] : null;
+            if (menu) menu.person = owner.modelData;
+        } else {
+            menu = find(owner, o => typeof o.itemAt === "function" && ("count" in o), [])[0];
+        }
         for (let i = 0; menu && i < menu.count; ++i) {
             const item = menu.itemAt(i);
             if (session && item.modelData !== session) continue;
@@ -293,6 +302,8 @@ def phone_part(log):
     # The break room (protocol 19): alpha's person, in the back, there and back.
     state = phone.wait(lambda m: m.get("method") == "_plasmallm/state", what="state")["params"]
     alpha_tab = state["tabs"][0]["tabId"]
+    check([t.get("title") for t in state["tabs"]] == ["Roll some dice", "Fix the build"],
+          "the tab list has each tab's title, also one whose chat the chat list left out", state["tabs"])
     check(phone.request("_plasmallm/break", {"tabId": alpha_tab, "onBreak": True}) == {}, "a device sends a tab's person to the break room")
     away = phone.wait(lambda m: m.get("method") == "_plasmallm/state" and m["params"]["tabs"][0].get("onBreak"), what="alpha on a break")
     check(away["params"]["tabs"][0]["onBreak"] is True and "onBreak" not in away["params"]["tabs"][1] and away["params"]["sessionId"] == CHAT_B,
@@ -381,7 +392,8 @@ def main():
     other = None
     try:
         print("Two tabs, and a phone")
-        app, log = run_stage(work, 1, [], env)
+        # Alpha's chat isn't in the chat list (as past the pages read, with many chats): its tab keeps its saved title.
+        app, log = run_stage(work, 1, [], dict(env, MOCK_LIST_HIDE=CHAT_A))
         try:
             phone = phone_part(log)
             app.wait(90)

@@ -33,6 +33,7 @@ PORT = int(os.environ.get("PHONE_TEST_PORT", "18766"))
 # A 1×1 PNG, as the mock agent's "rawimage" sends it.
 TINY_PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
 OWN_PHONE, OWN_TABLET, STRANGER, TAGGED, UNKNOWN = "127.0.0.2", "127.0.0.5", "127.0.0.3", "127.0.0.4", "127.0.0.6"
+UNANSWERED = "127.0.0.7"  # Tailscale can't say whose it is just now
 
 passed = 0
 
@@ -238,6 +239,11 @@ def run(work, project, other, log):
     for source, who in [(STRANGER, "another account's device"), (TAGGED, "a tagged device"), (UNKNOWN, "a device Tailscale doesn't know")]:
         status, body = http_get(source, "/")
         check(status == 403, f"{who} is refused", (status, body))
+    # After the window was busy, or with tailscaled slow: not a stranger, just
+    # not checked, so the device is told to try again instead of refused.
+    status, body = http_get(UNANSWERED, "/")
+    check(status == 503 and "Try again" in body.get("error", ""),
+          "a device Tailscale couldn't answer for is asked to try again, not refused", (status, body))
     expect_error("another account can't open a WebSocket", lambda: Phone(STRANGER, "stranger"), "403")
     status, body = http_get(OWN_PHONE, "/")
     check(status == 200 and body.get("name") == "Plasma LLM", "your phone is let in", body)
@@ -257,7 +263,7 @@ def run(work, project, other, log):
     init = a.initialize()
     meta = init["_meta"]["plasmallm"]
     check(init["agentInfo"]["name"] == "mock-agent" and init["authMethods"] == [], "the agent's initialize, no sign-in", init)
-    check(meta["cwd"] == project and meta["version"] and meta["protocol"] == 35,
+    check(meta["cwd"] == project and meta["version"] and meta["protocol"] == 36,
           "_meta.plasmallm says the folder, app version and protocol version", meta)
     sid = a.request("session/new", {"cwd": project, "mcpServers": []})["sessionId"]
     state = a.wait(lambda m: m.get("method") == "_plasmallm/state", what="state")["params"]
@@ -792,7 +798,7 @@ def run(work, project, other, log):
         a.wait(is_ended, what="the app's turn ended")
     turn("tool devices {}")
     said = a.texts("agent_message_chunk")
-    check(f"Phone access: Listening on laptop:{PORT} (Tailscale, your devices only); companion protocol 35." in said
+    check(f"Phone access: Listening on laptop:{PORT} (Tailscale, your devices only); companion protocol 36." in said
           and "- pixel: phone-test 1, a plain ACP client, connected at" in said and "- tablet: phone-test 1" in said
           and "shows the chat in front here" in said,
           "the agent's devices tool lists the devices with their app, protocol and chat", said[-700:])

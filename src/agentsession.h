@@ -107,6 +107,10 @@ class AgentSession : public QObject
     Q_PROPERTY(QVariantMap pendingSwitch READ pendingSwitch NOTIFY pendingSwitchChanged)
     Q_PROPERTY(QString wakeTerminal READ wakeTerminal NOTIFY wakeChanged)
     Q_PROPERTY(QString sessionTitle READ sessionTitle NOTIFY sessionChanged)
+    // The title the window saved with the tab, which its tab bar shows until
+    // the agent or the chat list gives the chat's own: what lists the tabs
+    // (phones, the agents' tools) shows it too, through shownTitle().
+    Q_PROPERTY(QString savedTitle READ savedTitle WRITE setSavedTitle NOTIFY savedTitleChanged)
     Q_PROPERTY(QVariantList modes READ modes NOTIFY modesChanged)
     Q_PROPERTY(QString currentModeId READ currentModeId NOTIFY modesChanged)
     Q_PROPERTY(QVariantList configOptions READ configOptions NOTIFY configOptionsChanged)
@@ -386,6 +390,22 @@ public:
     QString sessionTitle() const
     {
         return m_sessionTitle;
+    }
+    QString savedTitle() const
+    {
+        return m_savedTitle;
+    }
+    void setSavedTitle(const QString &title)
+    {
+        if (title != m_savedTitle) {
+            m_savedTitle = title;
+            Q_EMIT savedTitleChanged();
+        }
+    }
+    // The chat's title, else the one saved with the tab, as the tab bar shows.
+    QString shownTitle() const
+    {
+        return m_sessionTitle.isEmpty() ? m_savedTitle : m_sessionTitle;
     }
     QVariantList modes() const
     {
@@ -829,6 +849,7 @@ Q_SIGNALS:
     void statusChanged();
     void agentInfoChanged();
     void sessionChanged();
+    void savedTitleChanged();
     void promptCacheChanged();
     void modesChanged();
     void configOptionsChanged();
@@ -1447,6 +1468,7 @@ private:
 
     QString m_sessionId;
     QString m_sessionTitle;
+    QString m_savedTitle;
     QVariantList m_modes;
     QString m_currentModeId;
     QVariantList m_configOptions;

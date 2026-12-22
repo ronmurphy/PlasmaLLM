@@ -49,7 +49,7 @@ constexpr qint64 MaxBytesWaiting = 256 * 1024;
 
 // The companion protocol's version (docs/companion-protocol.md), sent as
 // _meta.plasmallm.protocol. It goes up whenever something is added or changed.
-constexpr int CompanionProtocolVersion = 35;
+constexpr int CompanionProtocolVersion = 36;
 // From this version a device follows a tab of its own, whichever is in front
 // here (docs/device-own-tab.md); before it, every device follows the front tab.
 constexpr int OwnTabVersion = 25;
@@ -80,6 +80,8 @@ QByteArray reasonPhrase(int status)
         return "Not Found";
     case 431:
         return "Request Header Fields Too Large";
+    case 503:
+        return "Service Unavailable";
     default:
         return "Internal Server Error";
     }
@@ -578,7 +580,7 @@ QString PhoneHost::describeDevices() const
                 // Version 25: a device may show a tab in the back.
                 const QString which = tab == m_session ? u"the chat in front here"_s
                                                        : u"the chat of the %1 tab, in the back"_s.arg(QFileInfo(tab->currentCwd()).fileName());
-                line += tab->sessionTitle().isEmpty() ? u", shows %1"_s.arg(which) : u", shows %1 (“%2”)"_s.arg(which, tab->sessionTitle());
+                line += tab->shownTitle().isEmpty() ? u", shows %1"_s.arg(which) : u", shows %1 (“%2”)"_s.arg(which, tab->shownTitle());
             } else {
                 line += u", shows chat %1"_s.arg(client.sessionId);
             }
@@ -640,7 +642,7 @@ void PhoneHost::restart()
         return;
     }
     stop(u"Starting…"_s);
-    runTailscale({u"ip"_s, u"-4"_s}, [this, generation](bool ok, const QByteArray &out) {
+    runTailscale({u"ip"_s, u"-4"_s}, [this, generation](bool ok, bool, const QByteArray &out) {
         if (generation != m_generation) {
             return;
         }
@@ -653,6 +655,11 @@ void PhoneHost::restart()
         }
         whois(address, [this, generation, address, host](const Identity &self) {
             if (generation != m_generation) {
+                return;
+            }
+            if (!self.answered) {
+                setStatus(u"Tailscale didn't answer (trying again every %1 s)"_s.arg(RetryMs / 1000));
+                m_retryTimer.start();
                 return;
             }
             if (self.login.isEmpty()) {
@@ -674,7 +681,7 @@ void PhoneHost::restart()
     });
 }
 
-void PhoneHost::runTailscale(const QStringList &args, std::function<void(bool, const QByteArray &)> done)
+void PhoneHost::runTailscale(const QStringList &args, std::function<void(bool, bool, const QByteArray &)> done)
 {
     QStringList command = tailscaleCommand();
     auto *process = new QProcess(this);
@@ -682,7 +689,7 @@ void PhoneHost::runTailscale(const QStringList &args, std::function<void(bool, c
     process->setArguments(command + args);
     auto finished = std::make_shared<bool>(false);
     const QPointer<PhoneHost> self(this);
-    auto finish = [self, process, done, finished](bool ok) {
+    auto finish = [self, process, done, finished](bool ok, bool answered) {
         if (*finished) {
             return;
         }
@@ -690,20 +697,27 @@ void PhoneHost::runTailscale(const QStringList &args, std::function<void(bool, c
         const QByteArray out = ok ? process->readAllStandardOutput() : QByteArray();
         process->deleteLater();
         if (self) {
-            done(ok, out);
+            done(ok, answered, out);
         }
     };
     connect(process, &QProcess::finished, process, [finish](int code, QProcess::ExitStatus status) {
-        finish(status == QProcess::NormalExit && code == 0);
+        finish(status == QProcess::NormalExit && code == 0, status == QProcess::NormalExit);
     });
     connect(process, &QProcess::errorOccurred, process, [finish](QProcess::ProcessError error) {
         if (error == QProcess::FailedToStart) {
-            finish(false);
+            finish(false, false);
         }
     });
     QTimer::singleShot(TailscaleTimeoutMs, process, [process, finish] {
+        // After the window was busy for longer than this, the timer can come
+        // before the news that tailscale finished in time: look first, or a
+        // phone of the user's was refused as a stranger.
+        if (process->state() == QProcess::NotRunning || process->waitForFinished(0)) {
+            return;
+        }
         process->kill();
-        finish(false);
+        process->waitForFinished(500);
+        finish(false, false);
     });
     process->start();
 }
@@ -715,9 +729,10 @@ void PhoneHost::whois(const QString &address, std::function<void(const Identity 
         done(*cached);
         return;
     }
-    runTailscale({u"whois"_s, u"--json"_s, address}, [this, address, done](bool ok, const QByteArray &out) {
+    runTailscale({u"whois"_s, u"--json"_s, address}, [this, address, done](bool ok, bool answered, const QByteArray &out) {
         Identity who;
         who.checkedAt = QDateTime::currentMSecsSinceEpoch();
+        who.answered = answered; // "no match" is an answer: a stranger
         const QJsonObject answer = ok ? QJsonDocument::fromJson(out).object() : QJsonObject();
         const QJsonObject node = answer.value(u"Node").toObject();
         // A tagged device belongs to the tailnet, not to a person: never "yours".
@@ -759,6 +774,12 @@ void PhoneHost::onNewConnection()
         });
         whois(address, [this, guard, address, dropped](const Identity &who) {
             if (!guard) {
+                return;
+            }
+            if (!who.answered) {
+                // Not a stranger, just not checked: the device tries again.
+                note(u"couldn't check %1: Tailscale didn't answer in time"_s.arg(address));
+                replyHttp(guard, 503, QJsonObject{{u"error"_s, u"Plasma LLM couldn't check this device with Tailscale just now. Try again."_s}});
                 return;
             }
             if (who.login.isEmpty() || who.login != m_self.login) {
@@ -1890,7 +1911,7 @@ void PhoneHost::onBreakRequest(QWebSocket *socket, const QJsonValue &id, const Q
         return;
     }
     const bool onBreak = params.value(u"onBreak").toBool();
-    note(u"%1 sent %2 %3"_s.arg(m_clients.value(socket).device, tab->sessionTitle().isEmpty() ? tabId : tab->sessionTitle(),
+    note(u"%1 sent %2 %3"_s.arg(m_clients.value(socket).device, tab->shownTitle().isEmpty() ? tabId : tab->shownTitle(),
                                  onBreak ? u"to the break room"_s : u"back to work"_s));
     tab->setOnBreak(onBreak); // the state goes to everyone (onBreakChanged)
     sendResult(socket, id, QJsonObject());
@@ -2112,7 +2133,7 @@ QJsonObject PhoneHost::stateJson(const Client &client) const
         QJsonObject tab{
             {u"sessionId"_s, session->sessionId()},
             {u"cwd"_s, session->currentCwd()},
-            {u"title"_s, session->sessionTitle()},
+            {u"title"_s, session->shownTitle()},
             {u"busy"_s, session->status() == AgentSession::Prompting},
             {u"front"_s, session == m_session},
             // Version 15: which agent (an id from _plasmallm/agents), and the
@@ -2175,7 +2196,7 @@ QJsonObject PhoneHost::stateJson(const Client &client) const
     QJsonObject state{
         {u"sessionId"_s, own->sessionId()},
         {u"cwd"_s, own->currentCwd()},
-        {u"title"_s, own->sessionTitle()},
+        {u"title"_s, own->shownTitle()},
         {u"busy"_s, own->status() == AgentSession::Prompting},
         {u"tabletTools"_s, m_tabletTools},
         {u"tabs"_s, tabs},

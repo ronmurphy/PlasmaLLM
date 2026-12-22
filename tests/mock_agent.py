@@ -84,6 +84,8 @@ REMINDER = "<system-reminder>"
 AGENT_NAME = sys.argv[sys.argv.index("--agent-name") + 1] if "--agent-name" in sys.argv[:-1] else "mock-agent"
 STORE_PATH = os.environ.get("MOCK_ACP_STORE") or os.path.join(tempfile.gettempdir(), "plasmallm-mock-acp-sessions.json")
 PAGE_SIZE = 3  # small, so the client's paging gets exercised
+# MOCK_LIST_HIDE: chat ids session/list leaves out, as if past the pages a client reads.
+LIST_HIDE = set(filter(None, os.environ.get("MOCK_LIST_HIDE", "").split(",")))
 NEW_DAY = "[Plasma LLM: a new day]"
 TINY_PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
 
@@ -1552,7 +1554,7 @@ def handle(msg):
         refresh_store()  # with the chats other tabs' mocks saved
         rows = [{"sessionId": sid, "cwd": s["cwd"], "title": s.get("title") or None, "updatedAt": s.get("updatedAt")}
                 for sid, s in list(store["sessions"].items())
-                if s.get("updates") and (cwd is None or s["cwd"] == cwd)]
+                if s.get("updates") and (cwd is None or s["cwd"] == cwd) and sid not in LIST_HIDE]
         rows.sort(key=lambda r: r["updatedAt"] or "", reverse=True)
         offset = int((params.get("cursor") or "offset:0").split(":")[1])
         page = rows[offset:offset + PAGE_SIZE]

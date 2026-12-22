@@ -327,48 +327,12 @@ Item {
                     }
                     function offerBreak() {
                         if (strip.hasRoom) {
+                            breakMenu.person = modelData;
                             strip.popupAbove(breakMenu, cell);
                         }
                     }
-                    QQC2.Menu {
-                        id: breakMenu
-                        property var afterClose: null
-                        onClosed: if (breakMenu.afterClose) { const action = breakMenu.afterClose; breakMenu.afterClose = null; action(); }
-                        QQC2.MenuItem {
-                            text: i18n("Take a Break")
-                            icon.name: "im-user-away"
-                            onTriggered: {
-                                const session = cell.modelData;
-                                strip.afterMenu(breakMenu, () => session.onBreak = true);
-                            }
-                        }
-                        // /msg's chip for that tab, in this tab's message box.
-                        QQC2.MenuItem {
-                            objectName: "messageTab"
-                            visible: strip.session.noteBoard !== null && strip.sessions.length > 1
-                            height: visible ? implicitHeight : 0
-                            text: {
-                                const tab = strip.session.tabsToMessage().find(t => t.tabId === cell.modelData.tabId);
-                                return i18n("Send a Message to %1", tab ? tab.name : "");
-                            }
-                            icon.name: "mail-forward"
-                            onTriggered: {
-                                const tabId = cell.modelData.tabId;
-                                strip.afterMenu(breakMenu, () => strip.messageWanted(tabId));
-                            }
-                        }
-                        QQC2.MenuItem {
-                            objectName: "closeTab"
-                            visible: strip.canClose
-                            height: visible ? implicitHeight : 0 // a menu keeps room for hidden items
-                            text: i18n("Close the Tab")
-                            icon.name: "tab-close"
-                            onTriggered: {
-                                const session = cell.modelData;
-                                strip.afterMenu(breakMenu, () => strip.chatTabs.close(session));
-                            }
-                        }
-                    }
+                    // Its menu goes with it.
+                    Component.onDestruction: if (breakMenu && breakMenu.visible && breakMenu.person === modelData) breakMenu.close()
                     QQC2.ToolTip.text: label
                     QQC2.ToolTip.visible: mouse.containsMouse && !breakMenu.visible // not over the menu's items
                     QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
@@ -377,6 +341,51 @@ Item {
                     Accessible.name: label
                     Accessible.onPressAction: cell.activate()
                 }
+            }
+        }
+    }
+
+    // A person's menu (a right-click or a long press): one for the strip, not
+    // one in each person, which made opening many tabs slow.
+    QQC2.Menu {
+        id: breakMenu
+        objectName: "personMenu"
+        property AgentSession person: null
+        property var afterClose: null
+        onClosed: if (breakMenu.afterClose) { const action = breakMenu.afterClose; breakMenu.afterClose = null; action(); }
+        QQC2.MenuItem {
+            text: i18n("Take a Break")
+            icon.name: "im-user-away"
+            onTriggered: {
+                const session = breakMenu.person;
+                strip.afterMenu(breakMenu, () => session.onBreak = true);
+            }
+        }
+        // /msg's chip for that tab, in this tab's message box.
+        QQC2.MenuItem {
+            objectName: "messageTab"
+            visible: strip.session.noteBoard !== null && strip.sessions.length > 1
+            height: visible ? implicitHeight : 0
+            text: {
+                const person = breakMenu.person;
+                const tab = person ? strip.session.tabsToMessage().find(t => t.tabId === person.tabId) : null;
+                return i18n("Send a Message to %1", tab ? tab.name : "");
+            }
+            icon.name: "mail-forward"
+            onTriggered: {
+                const tabId = breakMenu.person.tabId;
+                strip.afterMenu(breakMenu, () => strip.messageWanted(tabId));
+            }
+        }
+        QQC2.MenuItem {
+            objectName: "closeTab"
+            visible: strip.canClose
+            height: visible ? implicitHeight : 0 // a menu keeps room for hidden items
+            text: i18n("Close the Tab")
+            icon.name: "tab-close"
+            onTriggered: {
+                const session = breakMenu.person;
+                strip.afterMenu(breakMenu, () => strip.chatTabs.close(session));
             }
         }
     }

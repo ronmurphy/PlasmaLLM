@@ -526,19 +526,25 @@ Item {
         }
 
         // The tabs' agents as pixel people (DroidACP's), each posed by what it's doing.
-        PeopleStrip {
+        // Only in the tab in front: each strip has every tab's person, so one
+        // in every tab made tabs × tabs people, all made again whenever a tab
+        // opened or closed (54 tabs froze the window for half a minute).
+        Loader {
+            id: peopleLoader
             Layout.fillWidth: true
             Layout.leftMargin: Kirigami.Units.largeSpacing
             Layout.rightMargin: Kirigami.Units.largeSpacing
-            Layout.preferredHeight: implicitHeight
             visible: pane.config.showPixelPeople !== false
-            session: pane.session
-            sessions: pane.session.phoneHost ? pane.session.phoneHost.tabSessions : []
-            chatTabs: pane.chatTabs
-            onMessageWanted: tabId => composer.messageTab(tabId)
-            animated: pane.motion
-            // "Pixel people only": they carry the tabs' names and a "+".
-            named: pane.chatTabs !== null && pane.config.showTabBar === false
+            active: visible && pane.visible
+            sourceComponent: PeopleStrip {
+                session: pane.session
+                sessions: pane.session.phoneHost ? pane.session.phoneHost.tabSessions : []
+                chatTabs: pane.chatTabs
+                onMessageWanted: tabId => composer.messageTab(tabId)
+                animated: pane.motion
+                // "Pixel people only": they carry the tabs' names and a "+".
+                named: pane.chatTabs !== null && pane.config.showTabBar === false
+            }
         }
 
         Composer {

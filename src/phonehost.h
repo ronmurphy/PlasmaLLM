@@ -186,6 +186,9 @@ private:
         QString login; // the Tailscale account
         QString device; // the machine's name
         qint64 checkedAt = 0;
+        // Tailscale answered; false when it couldn't be asked (not running,
+        // too slow), which says nothing about whose the device is.
+        bool answered = false;
     };
     // An approval a tab's agent asks for: permission keys are counted per
     // tab ("1", "2", …), so the tab says whose.
@@ -316,7 +319,9 @@ private:
     void restart();
     void stop(const QString &status);
     void setStatus(const QString &status);
-    void runTailscale(const QStringList &args, std::function<void(bool ok, const QByteArray &out)> done);
+    // ok: it ran and said yes (exit 0). answered: it ran to the end, whatever
+    // it said; false when it couldn't start, crashed or took too long.
+    void runTailscale(const QStringList &args, std::function<void(bool ok, bool answered, const QByteArray &out)> done);
     void whois(const QString &address, std::function<void(const Identity &)> done);
 
     // Plain connections: the Tailscale check, then a WebSocket or a folder listing.

@@ -8,10 +8,14 @@ test picks who it is by the source address it connects from:
   127.0.0.5  a tablet of the same account
   127.0.0.3  a phone of another account
   127.0.0.4  a tagged device (owned by the tailnet, not a person)
+  127.0.0.7  a device Tailscale can't answer for: whois dies (as when it's
+             killed for taking too long)
 Anything else is unknown to Tailscale.
 """
 
 import json
+import os
+import signal
 import sys
 
 OWNER = "owner@example.test"
@@ -27,6 +31,8 @@ args = sys.argv[1:]
 if args[:2] == ["ip", "-4"]:
     print("127.0.0.1")
 elif args[:2] == ["whois", "--json"] and len(args) == 3:
+    if args[2] == "127.0.0.7":
+        os.kill(os.getpid(), signal.SIGKILL)
     if args[2] not in DEVICES:
         sys.stderr.write(f"no match for IP:port {args[2]}\n")
         sys.exit(1)

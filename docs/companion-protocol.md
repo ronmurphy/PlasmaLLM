@@ -5,7 +5,9 @@ How a companion app (DroidACP) talks to PlasmaLLM's phone access
 docs link here. The plan and its reasons are in
 [phone-companion-plan.md](phone-companion-plan.md).
 
-**Current version: 35** (2026-12-08): persistent "Always allow" for agents
+**Current version: 36** (2026-12-22): a device Tailscale couldn't answer
+for in time gets HTTP 503, "try again", instead of 403 (below, under
+Connection). Version 35 (2026-12-08): persistent "Always allow" for agents
 without their own `allow_always` (`plasmallm-allow-in-project` alongside
 `plasmallm-allow-in-chat`, saved across restarts; `restart_app` is never
 offered either). Version 34 (2026-12-06): an app on a device offers the agent
@@ -78,6 +80,12 @@ tablet, is described at the end.
 - Only devices that `tailscale whois` says belong to the same Tailscale
   account as the computer get in. Others get HTTP 403. There is no token; a
   `?token=` or `Authorization` header is ignored.
+- When Tailscale couldn't be asked about a device (it didn't answer in 10 s,
+  or `tailscale whois` failed to run), the device gets HTTP 503 with
+  `{error}` instead (version 36): it isn't known to be a stranger, so a
+  companion tries again after a moment rather than saying it isn't allowed.
+  Before version 36 this was a 403, which happened to the user's own phone
+  after the window had been busy for a while.
 - `GET /droidacp/folders?path=<folder>` lists folder names, the same as
   `acp-bridge.js`:
   `{path, parent, home, cwd, separator, folders, truncated}`. Without
@@ -1637,6 +1645,9 @@ note here.
   in this project"`, when in a project folder), both chat and project rules
   saved across restarts, and `restart_app` never offered either scope.
   Nothing changes for a device: it shows the option like any other.
+- **36** (2026-12-22): HTTP 503 with `{error}`, "try again", for a device
+  Tailscale couldn't answer for in time (above, under Connection), where
+  it used to be a 403 as for a stranger.
 
 ## Version 2: the tablet
 

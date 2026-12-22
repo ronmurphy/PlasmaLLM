@@ -40,6 +40,11 @@ Item {
         property: "screenshotFrame"
         value: tab.Window.contentItem
     }
+    Binding {
+        target: agent
+        property: "savedTitle"
+        value: tab.savedTitle
+    }
     readonly property var view: loader.item
     readonly property string folder: agent.workingDirectory
     readonly property string projectName: FileUtils.fileName(folder) || folder
