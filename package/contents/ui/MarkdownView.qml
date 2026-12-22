@@ -9,6 +9,8 @@ ColumnLayout {
     id: md
 
     property string text
+    // What right-click → Copy calls the whole text.
+    property string copyLabel: i18n("Copy All")
     readonly property var segments: Utils.splitMarkdown(text)
 
     signal linkActivated(string link)
@@ -47,6 +49,10 @@ ColumnLayout {
                     selectedTextColor: Kirigami.Theme.highlightedTextColor
                     font: Kirigami.Theme.defaultFont
                     onLinkActivated: link => md.linkActivated(link)
+                    CopyMenu {
+                        whole: md.text
+                        wholeLabel: md.copyLabel
+                    }
                     HoverHandler {
                         cursorShape: parent.hoveredLink.length > 0 ? Qt.PointingHandCursor : Qt.IBeamCursor
                     }
@@ -58,6 +64,9 @@ ColumnLayout {
                 CodeBlock {
                     code: segmentItem.segment.text
                     language: segmentItem.segment.lang
+                    // Only when there's more than this code to copy.
+                    message: md.segments.length > 1 ? md.text : ""
+                    messageLabel: md.copyLabel
                 }
             }
         }

@@ -31,8 +31,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 # The slowest first, so the last to start aren't the ones still running at
 # the end (rough times, seconds, alone on the computer).
-SLOW_FIRST = ["lsp_tools", "tablet", "tabs", "remote", "ui", "wake", "restart", "phone", "notes", "chat_layout", "people", "chat_motion",
-              "elsewhere", "todo", "terminal", "show"]
+SLOW_FIRST = ["people", "journal", "wake", "compact", "prompt_cache", "lsp_tools", "tablet", "tabs", "remote", "ui", "restart", "phone",
+              "notes", "chat_layout", "chat_motion", "elsewhere", "todo", "terminal", "show"]
 MARKDOWN = "markdown"  # tests/markdown_test.qml, run by Qt's qml tool
 CODEMAP = "codemap"  # src/codemap/tests, a program the build makes
 LSP = "lsp"  # src/lsp/tests, likewise

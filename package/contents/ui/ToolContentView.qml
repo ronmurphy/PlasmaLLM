@@ -43,6 +43,7 @@ Item {
     Component {
         id: diffComponent
         DiffView {
+            id: diffView
             path: view.entry.path
             lines: view.entry.lines
             isNew: view.entry.isNew
@@ -52,10 +53,7 @@ Item {
             root: view.session ? view.session.workingDirectory : ""
             onOpenRequested: line => view.openFileRequested(view.entry.path, line)
             onFullDiffRequested: view.openTextRequested(FileUtils.displayPath(view.entry.path, view.session ? view.session.workingDirectory : ""),
-                                                        Utils.diffText(view.entry.path, view.entry.lines, view.entry.truncated,
-                                                                       n => i18np("%1 unchanged line", "%1 unchanged lines", n),
-                                                                       i18n("(The diff is too long to show in full.)")),
-                                                        "diff")
+                                                        diffView.fullText(), "diff")
         }
     }
 

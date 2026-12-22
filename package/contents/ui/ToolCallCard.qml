@@ -225,6 +225,10 @@ Rectangle {
             HoverHandler {
                 cursorShape: card.hasDetails ? Qt.PointingHandCursor : Qt.ArrowCursor
             }
+            CopyMenu {
+                whole: card.displayTitle.replace(/`/g, "")
+                wholeLabel: card.kind === "execute" ? i18n("Copy Command") : i18n("Copy Title")
+            }
         }
 
         Flow {

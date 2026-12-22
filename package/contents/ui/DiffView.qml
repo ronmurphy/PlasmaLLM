@@ -25,6 +25,12 @@ ColumnLayout {
     signal openRequested(int line)
     signal fullDiffRequested()
 
+    // Every line of it, as in a .diff file.
+    function fullText() {
+        return Utils.diffText(path, lines, truncated, n => i18np("%1 unchanged line", "%1 unchanged lines", n),
+                              i18n("(The diff is too long to show in full.)"));
+    }
+
     readonly property int firstChangedLine: {
         for (const l of lines) {
             if (l.op === "+" || l.op === "-") {
@@ -70,6 +76,11 @@ ColumnLayout {
         radius: Kirigami.Units.cornerRadius
         color: Qt.rgba(diff.base.r, diff.base.g, diff.base.b, 0.04)
         clip: true
+
+        CopyMenu {
+            wholeText: () => diff.fullText()
+            wholeLabel: i18n("Copy Diff")
+        }
 
         Column {
             id: body

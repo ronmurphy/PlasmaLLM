@@ -45,6 +45,11 @@ ColumnLayout {
             opacity: term.cleanOutput.length > 0 ? 1 : 0.6
             selectionColor: Kirigami.Theme.highlightColor
             selectedTextColor: Kirigami.Theme.highlightedTextColor
+
+            CopyMenu {
+                whole: term.cleanOutput
+                wholeLabel: i18n("Copy Output")
+            }
         }
     }
 

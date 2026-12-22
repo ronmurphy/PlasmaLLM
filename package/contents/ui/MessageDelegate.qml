@@ -386,6 +386,11 @@ Item {
                     selectionColor: Kirigami.Theme.highlightColor
                     selectedTextColor: Kirigami.Theme.highlightedTextColor
                     font: Kirigami.Theme.defaultFont
+
+                    CopyMenu {
+                        whole: parent.text
+                        wholeLabel: i18n("Copy Message")
+                    }
                 }
                 Flow {
                     Layout.fillWidth: true
@@ -424,6 +429,7 @@ Item {
                     Layout.rightMargin: copyButton.implicitWidth
                     visible: msg.text.length > 0
                     text: msg.text
+                    copyLabel: i18n("Copy Message")
                     onLinkActivated: link => msg.handleLink(link)
                 }
 
@@ -683,6 +689,10 @@ Item {
                     selectionColor: Kirigami.Theme.highlightColor
                     selectedTextColor: Kirigami.Theme.highlightedTextColor
                     font: Kirigami.Theme.defaultFont
+
+                    CopyMenu {
+                        whole: parent.text
+                    }
                 }
             }
         }
@@ -722,6 +732,10 @@ Item {
                 selectionColor: Kirigami.Theme.highlightColor
                 selectedTextColor: Kirigami.Theme.highlightedTextColor
                 font: Kirigami.Theme.defaultFont
+
+                CopyMenu {
+                    whole: parent.text
+                }
             }
         }
     }
@@ -759,6 +773,9 @@ Item {
                 selectedTextColor: Kirigami.Theme.highlightedTextColor
                 font: Kirigami.Theme.defaultFont
                 onLinkActivated: link => msg.handleLink(link)
+                CopyMenu {
+                    whole: msg.text
+                }
                 HoverHandler {
                     cursorShape: noticeText.hoveredLink.length > 0 ? Qt.PointingHandCursor : Qt.IBeamCursor
                 }

@@ -12,6 +12,9 @@ Rectangle {
     property string code
     property string language
     property bool showHeader: true
+    // The message this code is in, for right-click → Copy.
+    property string message
+    property string messageLabel
 
     readonly property bool darkTheme: Kirigami.ColorUtils.brightnessForColor(Kirigami.Theme.backgroundColor) === Kirigami.ColorUtils.Dark
     readonly property color base: Kirigami.Theme.textColor
@@ -75,6 +78,12 @@ Rectangle {
             color: Kirigami.Theme.textColor
             selectionColor: Kirigami.Theme.highlightColor
             selectedTextColor: Kirigami.Theme.highlightedTextColor
+
+            CopyMenu {
+                code: block.code
+                whole: block.message
+                wholeLabel: block.messageLabel
+            }
         }
     }
 

@@ -143,6 +143,8 @@ Install the Claude ACP adapter:
 npm install -g @agentclientprotocol/claude-agent-acp
 ```
 
+Plasma LLM has been used with versions 0.100.0 and 0.119.2 (the newest in
+December 2026); add `@0.119.2` to the name to install exactly that one.
 It uses your Claude Code login. If you haven't logged in yet, run `claude` once
 and use `/login`. You can also add `ANTHROPIC_API_KEY` under Settings → Keys
 instead.
@@ -185,7 +187,9 @@ Run with `--help` for all options.
 ## Features in detail
 
 - **Streaming chat** with Markdown, syntax-highlighted code blocks (with
-  copy buttons) and collapsible "thinking".
+  copy buttons) and collapsible "thinking". Right-click to copy: what you
+  selected, the link or code block under the pointer, the whole message as
+  written, a command, its output or a diff.
 - **Tool calls as cards**: file reads, edits shown as inline diffs, and
   commands with their terminal output and exit code. Calls that take two
   seconds or more show how long they took, counting live while they run.
@@ -392,7 +396,9 @@ Run with `--help` for all options.
   tab added later doesn't move it)
   - **Files**: a tree of the project folder that refreshes as files change.
   - **Viewer**: code with line numbers and highlighting, and images (fit or
-    actual size). It reloads when the agent edits the open file.
+    actual size). It reloads when the agent edits the open file. Right-click
+    copies from it, and the ✕ beside its buttons closes the file shown;
+    with several open, a strip above lists them.
   - **Changes**: every file the agent edited in this chat, with +/− counts.
   - **Plan**: the agent's steps for the task at hand, as it reports them:
     ACP plans (Claude's own task list), or calls to a progress tool such as
@@ -665,7 +671,9 @@ Run with `--help` for all options.
   Claude starts on its own, e.g. when a background task finishes, and
   phones see them too. The window turns Remote Control on
   again for a tab's chat after a restart. A new chat starts with it off,
-  as Claude Code does.
+  as Claude Code does; but with `remoteControlAtStartup` in Claude's
+  settings, newer adapters (0.119) start every chat with it on, and the
+  switch shows that.
 - **One Claude per chat**: before opening a chat, Plasma LLM checks whether
   another Claude on this computer has it open (Claude Code in a terminal,
   say, from the files Claude Code keeps in `~/.claude/sessions`). History
@@ -1282,6 +1290,13 @@ and a folder's list (whole or in parts, with the same refusals, links into
 hidden folders among them), the journal read, and a new chat's folder made
 only inside the home folder.
 
+`tests/copy_test.py` tests right-click → Copy in the real window: it
+right-clicks a message, a selection, a link, a code block, a command, its
+output, a diff and a file in the Viewer, picks from each menu with the
+mouse, and reads the clipboard; then it closes the only file open, and one
+of two, with the Viewer's ✕ (screenshots `copy-menu.png` and
+`copy-viewer.png`).
+
 `tests/history_test.py` tests shorter histories for phones on long saved
 chats of the mock: a device that doesn't ask gets the whole history as
 before; one asking for the last 10 messages gets whole turns, after the
@@ -1705,7 +1720,9 @@ tests/build_number_test.py the build number and version: the script on throwaway
 tests/worktrees_test.py    headless test of the code tools following the agent into a git worktree: the note, the argument, blast_radius
 tests/agents_test.py       headless test of tabs with other agents, from a phone: the list, a new tab, show and close, a restart
 tests/welcome_test.py      headless test of the tour for an agent new to a project: once per agent and folder, the setting
+tests/copy_test.py         headless test of right-click → Copy in the chat and the Viewer, and closing its files
 tests/history_test.py      headless test of shorter histories for phones: last messages, earlier pages, the 4 MB cap, pacing
+tests/resume_test.py       headless test of opening a chat with session/resume, its history from Claude's transcript
 tests/compact_test.py      headless test of compacting earlier: the setting, compact_after_turn, chat_search, code_map, the header's point
 tests/switch_test.py       headless test of switching the model and effort at a compaction: the card, now, at the next one, keep; on devices (protocol 30)
 tests/usage_test.py        headless test of the agent's own usage: context_check, week_check, the warning at 80% into a turn or with the next message

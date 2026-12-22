@@ -317,6 +317,16 @@ ColumnLayout {
             QQC2.ToolTip.text: text
             QQC2.ToolTip.visible: hovered
         }
+        // The strip above, with its own ones, only shows with several files.
+        QQC2.ToolButton {
+            objectName: "viewerClose"
+            icon.name: "window-close-symbolic"
+            text: i18n("Close")
+            display: QQC2.AbstractButton.IconOnly
+            onClicked: viewer.close(viewer.currentPath)
+            QQC2.ToolTip.text: text
+            QQC2.ToolTip.visible: hovered
+        }
     }
 
     Kirigami.Separator {
@@ -407,6 +417,10 @@ ColumnLayout {
                     topPadding: Kirigami.Units.smallSpacing
                     rightPadding: Kirigami.Units.largeSpacing
                     bottomPadding: Kirigami.Units.largeSpacing
+
+                    CopyMenu {
+                        whole: viewer.textContent
+                    }
 
                     Rectangle {
                         id: lineHighlight
