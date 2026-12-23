@@ -12,7 +12,7 @@ results. Without the transcript, the chat opens empty but works.
 The window runs offscreen with the mock agent (`--resume`), and
 PLASMALLM_RESUME_CHATS=1 stands in for the adapter's version. A phone (as in
 phone_test.py) opens the chats and gets what the window shows.
-RESUME_TEST_PORT picks the port (default 18779).
+RESUME_TEST_PORT picks the port (default 18780).
 """
 
 import json
@@ -28,7 +28,7 @@ import phone_test as pt  # noqa: E402
 from phone_test import OWN_PHONE, Phone, check, wait_for_log  # noqa: E402
 import history_test as ht  # noqa: E402
 
-pt.PORT = ht.PORT = PORT = int(os.environ.get("RESUME_TEST_PORT", "18779"))
+pt.PORT = ht.PORT = PORT = int(os.environ.get("RESUME_TEST_PORT", "18780"))
 MOCK = f"{sys.executable} {os.path.join(pt.ROOT, 'tests', 'mock_agent.py')} --resume --options"
 CHAT, BARE = "c0ffee00-0000-4000-8000-000000000001", "c0ffee00-0000-4000-8000-000000000002"
 
