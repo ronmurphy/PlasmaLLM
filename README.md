@@ -580,8 +580,12 @@ Run with `--help` for all options.
   before its cache would go cold, is compacted while the cache still holds
   it, so you come back to a small chat instead of one sent in full; once
   per request, only for an hour's cache (a five-minute one would compact
-  at every pause), never one already cold, not while a turn runs, and
-  not while the agent waits with `wake_me` (it's in the middle of a task).
+  at every pause), never one already cold (checked again when its time
+  comes, as the computer may have slept), and not while a turn runs. An
+  agent waiting with `wake_me` isn't compacted when it waits for a command
+  or a file (it's in the middle of a task), or when its timer ends while
+  the cache is still warm (waking keeps it warm). With a longer timer, or
+  waiting only for a note or a device, it is, and it's still woken after.
   Claude's adapter (claude-agent-acp 0.115 and later) has a compaction of
   its own like it; Plasma LLM switches that off for its Claude tabs
   (`idleCompaction: false` when a chat starts or is reopened), so a chat
@@ -1448,8 +1452,11 @@ written as Claude Code writes it, the meter under the pixel person
 compaction, 6 after the next request), an hour's or five minutes' TTL, a subagent's
 requests left out; a 150k chat idle until four minutes before cold is
 compacted with the user's instructions, once, as a turn of the app's;
-not while the agent waits with `wake_me`, nor a 50k one, a five-minute
-cache, or one already cold; and that phones get the cache in the tab's
+not while the agent waits with `wake_me` for a file or for a time before
+the cache goes cold, but compacted when it waits longer or for a device,
+and still woken after; not a 50k one, a five-minute
+cache, or one already cold, also when the timer fires late (the app is
+frozen meanwhile, as when the computer sleeps); and that phones get the cache in the tab's
 state (protocol 26), cold after a compaction (27), and the plan's use,
 session and week with their reset times (28).
 

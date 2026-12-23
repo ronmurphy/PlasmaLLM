@@ -6411,6 +6411,9 @@ void AgentSession::finishPlainCompaction(const QString &by, qint64 before, qint6
 // How long before the cache would go cold the app compacts: time enough for
 // the compaction (a minute or two), and most of the hour left to the user.
 static constexpr int ColdLeadSeconds = 5 * 60;
+// With less left than this, it's too late to compact, or to be woken, while
+// the cache still holds the chat.
+static constexpr int ColdMarginSeconds = 60;
 
 void AgentSession::promptCacheSoon()
 {
@@ -6437,13 +6440,35 @@ void AgentSession::readPromptCache()
         const qint64 in = QDateTime::currentDateTime().msecsTo(state->coldAt().addSecs(-ColdLeadSeconds));
         // Past that already (the app was closed meanwhile): only while
         // there's still time for the compaction.
-        if (in > -qint64(ColdLeadSeconds - 60) * 1000) {
+        if (in > -qint64(ColdLeadSeconds - ColdMarginSeconds) * 1000) {
             m_coldTimer.start(int(qMax<qint64>(in, 1000)));
         }
     }
     if (changed) {
         Q_EMIT promptCacheChanged();
     }
+}
+
+bool AgentSession::wakeKeepsChat()
+{
+    // Being woken now: that turn's request keeps the cache.
+    if (!m_wake->reason.isEmpty()) {
+        return true;
+    }
+    // A build, say: it's in the middle of a task, which a summary would cut.
+    if (!m_wake->terminal.isEmpty() || !m_wake->file.isEmpty()) {
+        appendLog(u"The prompt cache goes cold soon, but the agent waits with wake_me for a command or a file: not compacted"_s);
+        return true;
+    }
+    // Woken while the cache is still warm, with a minute for its request to
+    // go out: that keeps it warm for another hour.
+    if (m_wake->dueAt.isValid() && m_wake->dueAt <= m_promptCache->coldAt().addSecs(-ColdMarginSeconds)) {
+        appendLog(u"The prompt cache goes cold soon, but wake_me wakes the agent before that: not compacted"_s);
+        return true;
+    }
+    // Later than that, or whenever a note or a device comes: the wake would
+    // send the whole chat again. The wait goes on through the compaction.
+    return false;
 }
 
 void AgentSession::coldCompact()
@@ -6456,12 +6481,18 @@ void AgentSession::coldCompact()
         return;
     }
     // A turn runs (waiting for permission, say): its requests keep the cache,
-    // and its end reads it again. Or the agent waits with wake_me (a long
-    // build, say): it's in the middle of a task, which a summary would cut.
-    if (m_status != Ready || m_wake) {
-        if (m_wake) {
-            appendLog(u"The prompt cache goes cold soon, but the agent waits with wake_me: not compacted"_s);
-        }
+    // and its end reads it again.
+    if (m_status != Ready) {
+        return;
+    }
+    // The timer fired late (the computer slept, say): the compaction would
+    // send the whole chat in full itself, as the next message does.
+    if (QDateTime::currentDateTime() >= m_promptCache->coldAt().addSecs(-ColdMarginSeconds)) {
+        appendLog(u"The prompt cache went cold, or is about to (%1): too late to compact first"_s.arg(
+            m_promptCache->coldAt().toLocalTime().toString(u"HH:mm"_s)));
+        return;
+    }
+    if (m_wake && wakeKeepsChat()) {
         return;
     }
     appendLog(u"The prompt cache goes cold at %1 with %2 tokens: compacting first"_s.arg(m_promptCache->coldAt().toLocalTime().toString(u"HH:mm"_s),

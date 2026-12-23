@@ -5,8 +5,12 @@ Plasma LLM reads a Claude chat's last request from Claude Code's transcript
 minutes), shows the minutes left as a meter under the tab's pixel person
 (a block per 10 minutes, iced over when cold), and compacts a big chat that's idle until five minutes
 before its cache would go cold, while the cache still holds it: once, never
-for a small chat, a five-minute cache or one already cold, never while the
-agent waits with wake_me, and never after a compaction the transcript shows. A subagent's requests don't count.
+for a small chat, a five-minute cache or one already cold, and never after a
+compaction the transcript shows, or when its timer fires too late (the
+computer slept). An agent waiting with wake_me for a file (or
+a command), or for a time before the cache goes cold, is left alone; one
+waiting longer, or for a device or a note, is compacted and still woken
+after. A subagent's requests don't count.
 Phones get it in each tab's state (companion protocol 26; after a
 compaction too, from 27), and the Claude plan's use, the 5-hour session
 and the week, for their usage bar (28).
@@ -23,6 +27,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import sys
 import tempfile
 import time
@@ -30,7 +35,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import phone_test as pt  # noqa: E402
 import compact_test as ct  # noqa: E402
-from phone_test import OWN_PHONE, Phone, check, wait_for_log  # noqa: E402
+from phone_test import OWN_PHONE, OWN_TABLET, Phone, check, wait_for_log  # noqa: E402
 
 pt.PORT = ct.PORT = PORT = int(os.environ.get("PROMPT_CACHE_TEST_PORT", "18791"))
 WARM = "Compacting the chat while its prompt cache is still warm"
@@ -75,6 +80,12 @@ def cache_after(phone, sid, log, text="context 1000"):
     return (json.loads(match.group(1)), json.loads(match.group(2))) if match else ({}, None)
 
 
+def app_log(phone, sid):
+    """What the app's log says of the prompt cache, through the agent's read_log."""
+    ct.prompt(phone, sid, "tool read_log " + json.dumps({"source": "app", "contains": "prompt cache", "lines": 5}))
+    return ct.replies(phone)
+
+
 def phone_cache(phone):
     """The cache in the newest state the phone got (protocol 26), or None."""
     states = [m for m in phone.inbox if m.get("method") == "_plasmallm/state"]
@@ -87,7 +98,28 @@ def phone_plan(phone):
     return states[-1]["params"].get("plan") if states else None
 
 
-def run(stage, alpha, log):
+def late_timer(app, phone, sid, log, path):
+    """The compaction's timer fires after its time, as when the computer slept: the
+    app is frozen as soon as it set the timer, until the cache has under a minute left."""
+    phone.inbox.clear()
+    before = open(log, errors="replace").read().count("prompt cache:")
+    last = time.time() - (58 * 60 + 50)
+    write(path, [request(58 + 50 / 60, 140000, 10000)])
+    phone.request("session/prompt", {"sessionId": sid, "prompt": [{"type": "text", "text": "context 1000"}]})
+    end = time.time() + 6
+    while open(log, errors="replace").read().count("prompt cache:") == before:
+        if time.time() > end:
+            raise TimeoutError("the app didn't read the cache")
+        time.sleep(0.02)
+    app.send_signal(signal.SIGSTOP)
+    try:
+        time.sleep(max(0, last + 59 * 60 + 2 - time.time()))
+    finally:
+        app.send_signal(signal.SIGCONT)
+    ct.read_more(phone, 3)
+
+
+def run(app, stage, alpha, log):
     wait_for_log(log, "phone access: Listening on laptop:%d" % PORT)
     phone = Phone(OWN_PHONE, "phone")
     sid = phone.request("initialize", ct.init_params())["_meta"]["plasmallm"]["sessionId"]
@@ -115,13 +147,23 @@ def run(stage, alpha, log):
     check(badges == ["cold"], "two hours on: iced over", badges)
     check(ct.compacts(stage) == [], "already cold: no compaction (it would send the whole chat anyway)")
 
-    print("Not while the agent waits with wake_me")
+    print("The timer fires late, as after the computer slept")
+    late_timer(app, phone, sid, log, path)
+    said = app_log(phone, sid)
+    check(ct.compacts(stage) == [] and "too late to compact first" in said,
+          "the cache as good as cold by then: not compacted (the app's log says so)", (ct.compacts(stage), said[-400:]))
+
+    print("Not while the agent waits with wake_me for a file, or for a time before cold")
     write(path, [request(56, 140000, 10000)])
-    cache, badges = cache_after(phone, sid, log, 'tool wake_me {"minutes": 30}')
-    ct.prompt(phone, sid, "tool read_log " + json.dumps({"source": "app", "contains": "prompt cache", "lines": 5}))
-    said = ct.replies(phone)
-    check(ct.compacts(stage) == [] and "but the agent waits with wake_me: not compacted" in said,
-          "4 minutes left, but it's in the middle of a task: not compacted (the app's log says so)", (ct.compacts(stage), said[-400:]))
+    cache_after(phone, sid, log, 'tool wake_me {"file": "out.txt", "minutes": 180}')
+    said = app_log(phone, sid)
+    check(ct.compacts(stage) == [] and "waits with wake_me for a command or a file: not compacted" in said,
+          "4 minutes left, but it's in the middle of a task: not compacted, whatever its timer (the app's log says so)",
+          (ct.compacts(stage), said[-400:]))
+    cache_after(phone, sid, log, 'tool wake_me {"minutes": 2}')
+    said = app_log(phone, sid)
+    check(ct.compacts(stage) == [] and "wake_me wakes the agent before that: not compacted" in said,
+          "woken in 2 minutes, before it goes cold: not compacted", (ct.compacts(stage), said[-400:]))
 
     print("Compacted while still warm")
     ct.prompt(phone, sid, 'tool wake_me {"cancel": true}')
@@ -151,14 +193,46 @@ def run(stage, alpha, log):
     check(badges == ["6"] and cache.get("tokens") == 9004, "its next request: a small chat, warm again (6 blocks)", (cache, badges))
     check((phone_cache(phone) or {}).get("tokens") == 9004, "and phones get the new one", phone_cache(phone))
 
+    print("Compacted when the agent waits past cold")
+    write(path, [request(56, 140000, 10000)])
+    cache_after(phone, sid, log, 'tool wake_me {"minutes": 180}')
+    check(len(ct.compacts(stage)) == 2, "a 3-hour timer, 4 minutes left: compacted", ct.compacts(stage))
+    write(path, [request(56, 140000, 10000)])
+    cache_after(phone, sid, log, 'tool wake_me {"minutes": 3.9}')
+    check(len(ct.compacts(stage)) == 3, "a timer ending just as it goes cold: compacted too", ct.compacts(stage))
+    ct.prompt(phone, sid, 'tool wake_me {"cancel": true}')
+    check("Cancelled: you won't be woken." in ct.replies(phone), "the timer was still on after it", ct.replies(phone)[-300:])
+    write(path, [request(56, 140000, 10000)])
+    cache_after(phone, sid, log, 'tool wake_me {"device": "leaves", "note": "look at the tablet"}')
+    check(len(ct.compacts(stage)) == 4, "waiting for a device, with no timer: compacted", ct.compacts(stage))
+    write(path, [request(56, 140000, 10000), boundary(0)])
+    phone.inbox.clear()
+    tablet = Phone(OWN_TABLET, "tablet")
+    tablet.initialize()
+    tablet.close()
+    woke = phone.wait(lambda m: m.get("method") == "session/update"
+                      and m["params"]["update"].get("sessionUpdate") == "user_message_chunk"
+                      and "woke you" in m["params"]["update"]["content"].get("text", ""), what="the wake")
+    check("Your note: look at the tablet" in woke["params"]["update"]["content"]["text"],
+          "and still woken after the compaction, with its own note", woke)
+    # The mock agent asks for permission in that turn, as in any plain one.
+    # Stopped there: finished, its context would pass the user's own point.
+    phone.wait(lambda m: m.get("method") == "session/request_permission", what="permission request")
+    phone.send({"jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": sid}})
+    end = time.time() + 20
+    while not ct.app_turn_ended(phone, sid):
+        if time.time() > end:
+            raise TimeoutError("the wake's turn never ended")
+        ct.read_more(phone, 0.3)
+
     print("Left alone")
     write(path, [request(56, 40000, 10000)])
     cache, badges = cache_after(phone, sid, log)
-    check(len(ct.compacts(stage)) == 1, "a 50K chat: not compacted (Settings: from 100K)", ct.compacts(stage))
+    check(len(ct.compacts(stage)) == 4, "a 50K chat: not compacted (Settings: from 100K)", ct.compacts(stage))
     write(path, [request(4, 140000, 10000, ttl="5m")])
     cache, badges = cache_after(phone, sid, log)
     check(cache.get("ttl") == 300 and badges == ["1"], "a five-minute cache: 1 block", (cache, badges))
-    check(len(ct.compacts(stage)) == 1, "and not compacted: it would be at every pause", ct.compacts(stage))
+    check(len(ct.compacts(stage)) == 4, "and not compacted: it would be at every pause", ct.compacts(stage))
     write(path, [request(30, 0, 150000), request(0.2, 9000, 500, sidechain=True)])
     cache, badges = cache_after(phone, sid, log)
     check(badges == ["3"] and cache.get("tokens") == 150004, "a subagent's later request doesn't count: its cache is its own",
@@ -188,7 +262,7 @@ def main():
     try:
         app, log = ct.start_app(stage, "cache", alpha)
         try:
-            run(stage, alpha, log)
+            run(app, stage, alpha, log)
         finally:
             ct.stop_app(app)
         with open(log, errors="replace") as f:

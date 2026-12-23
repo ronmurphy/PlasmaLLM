@@ -1178,6 +1178,7 @@ private:
     void promptCacheSoon();
     void readPromptCache();
     void coldCompact();
+    bool wakeKeepsChat(); // not compacted before the cache goes cold, as the agent waits with wake_me
     qint64 appCompactPoint() const;
     qint64 agentCompactPoint() const;
     // How full the chat is and the plan's use, for the agent (agentusage.cpp):
