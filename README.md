@@ -580,8 +580,9 @@ Run with `--help` for all options.
   before its cache would go cold, is compacted while the cache still holds
   it, so you come back to a small chat instead of one sent in full; once
   per request, only for an hour's cache (a five-minute one would compact
-  at every pause), never one already cold (checked again when its time
-  comes, as the computer may have slept), and not while a turn runs. An
+  at every pause), never one already cold, and not while a turn runs (the
+  time is checked every 30 seconds, as a single long timer would stand
+  still while the computer sleeps). An
   agent waiting with `wake_me` isn't compacted when it waits for a command
   or a file (it's in the middle of a task), or when its timer ends while
   the cache is still warm (waking keeps it warm). With a longer timer, or
@@ -1455,8 +1456,9 @@ compacted with the user's instructions, once, as a turn of the app's;
 not while the agent waits with `wake_me` for a file or for a time before
 the cache goes cold, but compacted when it waits longer or for a device,
 and still woken after; not a 50k one, a five-minute
-cache, or one already cold, also when the timer fires late (the app is
-frozen meanwhile, as when the computer sleeps); and that phones get the cache in the tab's
+cache, or one already cold, also when the app is held up until then; after
+a sleep that ends in time (a preloaded library, `tests/clock_shift.c`,
+moves the app's clock on but not its timers) it's still compacted; and that phones get the cache in the tab's
 state (protocol 26), cold after a compaction (27), and the plan's use,
 session and week with their reset times (28).
 
@@ -1705,6 +1707,7 @@ tests/tabs_test.py         headless test of the window's tabs, with a phone foll
 tests/own_tab_test.py      headless test of devices each following their own tab (companion protocol 25)
 tests/remote_test.py       headless test of Remote Control and turns from the Claude app
 tests/fake_tmux.py         a stand-in for tmux in the tests (the window number of a Claude in tmux)
+tests/clock_shift.c        preloaded into the app by prompt_cache_test: its clock moves on and its timers don't, as after sleep
 tests/markdown_test.qml    chat Markdown as Qt renders it (raw HTML that would swallow text)
 tests/terminal_test.py     headless test of the Terminal tab and the agent's terminal tools
 tests/show_test.py         headless test of the agent's show and get_selection tools

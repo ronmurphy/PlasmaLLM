@@ -6,8 +6,8 @@ minutes), shows the minutes left as a meter under the tab's pixel person
 (a block per 10 minutes, iced over when cold), and compacts a big chat that's idle until five minutes
 before its cache would go cold, while the cache still holds it: once, never
 for a small chat, a five-minute cache or one already cold, and never after a
-compaction the transcript shows, or when its timer fires too late (the
-computer slept). An agent waiting with wake_me for a file (or
+compaction the transcript shows, or when it's too late by the time the app
+gets to it. After a sleep that leaves time enough it still is. An agent waiting with wake_me for a file (or
 a command), or for a time before the cache goes cold, is left alone; one
 waiting longer, or for a device or a note, is compacted and still woken
 after. A subagent's requests don't count.
@@ -28,6 +28,8 @@ import os
 import re
 import shutil
 import signal
+import struct
+import subprocess
 import sys
 import tempfile
 import time
@@ -99,8 +101,8 @@ def phone_plan(phone):
 
 
 def late_timer(app, phone, sid, log, path):
-    """The compaction's timer fires after its time, as when the computer slept: the
-    app is frozen as soon as it set the timer, until the cache has under a minute left."""
+    """The compaction's timer fires after its time: the app is frozen as soon as it
+    set the timer, until the cache has under a minute left."""
     phone.inbox.clear()
     before = open(log, errors="replace").read().count("prompt cache:")
     last = time.time() - (58 * 60 + 50)
@@ -119,7 +121,36 @@ def late_timer(app, phone, sid, log, path):
     ct.read_more(phone, 3)
 
 
-def run(app, stage, alpha, log):
+def build_clock(stage):
+    """The preloaded library that moves the app's time of day on (clock_shift.c), and its file."""
+    library, shift = os.path.join(stage, "clock_shift.so"), os.path.join(stage, "clock_shift")
+    subprocess.run([os.environ.get("CC", "cc"), "-shared", "-fPIC", "-O1", "-o", library,
+                    os.path.join(pt.ROOT, "tests", "clock_shift.c")], check=True)
+    sleep_for(shift, 0)
+    return library, shift
+
+
+def sleep_for(shift, minutes):
+    """Moves the app's time of day on, its timers not: the computer slept that long. Never back: the meter keeps the latest time."""
+    with open(shift, "r+b" if os.path.exists(shift) else "wb") as f:
+        f.write(struct.pack("=q", int(minutes * 60000)))
+
+
+def short_sleep(phone, stage, sid, log, path, shift):
+    """Asleep for most of the wait, awake again with 4 minutes of the cache left."""
+    before = len(ct.compacts(stage))
+    write(path, [request(40, 140000, 10000)])
+    cache_after(phone, sid, log)
+    check(len(ct.compacts(stage)) == before, "20 minutes left: not compacted yet", ct.compacts(stage))
+    sleep_for(shift, 16)
+    end = time.time() + 40  # the time is checked every 30 s
+    while time.time() < end and len(ct.compacts(stage)) == before:
+        ct.read_more(phone, 0.5)
+    check(len(ct.compacts(stage)) == before + 1, "awake again with 4 minutes left: compacted, not when its timer would have run out",
+          ct.compacts(stage))
+
+
+def run(app, stage, alpha, log, shift):
     wait_for_log(log, "phone access: Listening on laptop:%d" % PORT)
     phone = Phone(OWN_PHONE, "phone")
     sid = phone.request("initialize", ct.init_params())["_meta"]["plasmallm"]["sessionId"]
@@ -147,7 +178,7 @@ def run(app, stage, alpha, log):
     check(badges == ["cold"], "two hours on: iced over", badges)
     check(ct.compacts(stage) == [], "already cold: no compaction (it would send the whole chat anyway)")
 
-    print("The timer fires late, as after the computer slept")
+    print("The timer fires too late")
     late_timer(app, phone, sid, log, path)
     said = app_log(phone, sid)
     check(ct.compacts(stage) == [] and "too late to compact first" in said,
@@ -253,6 +284,10 @@ def run(app, stage, alpha, log):
           and abs(plan.get("weekResetsAt", 0) - (now + 5 * 86400 * 1000)) < 60000,
           "with when each resets, in ms", plan)
 
+    # Last, as the app's clock stays ahead after it.
+    print("The computer sleeps for a while")
+    short_sleep(phone, stage, sid, log, path, shift)
+
 
 def main():
     stage = tempfile.mkdtemp(prefix="plasmallm-cache-")
@@ -260,9 +295,12 @@ def main():
     os.makedirs(alpha)
     log = None
     try:
+        library, shift = build_clock(stage)
+        os.environ.update(LD_PRELOAD=library, CLOCK_SHIFT_FILE=shift)
         app, log = ct.start_app(stage, "cache", alpha)
+        del os.environ["LD_PRELOAD"]
         try:
-            run(app, stage, alpha, log)
+            run(app, stage, alpha, log, shift)
         finally:
             ct.stop_app(app)
         with open(log, errors="replace") as f:

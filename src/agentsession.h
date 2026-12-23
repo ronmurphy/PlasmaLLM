@@ -1611,7 +1611,7 @@ private:
     QTimer m_logTimer;
     std::optional<PromptCache::State> m_promptCache;
     QTimer m_promptCacheRead; // promptCacheSoon()
-    QTimer m_coldTimer; // compacting before the cache goes cold
+    QTimer m_coldTimer; // compacting before the cache goes cold: checks the time until then
     int m_compactBeforeCold = 100000;
     bool m_coldCompactDue = false;
     QDateTime m_coldCompacted; // the last request a compaction was sent after: once each

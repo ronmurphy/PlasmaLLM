@@ -6414,6 +6414,12 @@ static constexpr int ColdLeadSeconds = 5 * 60;
 // With less left than this, it's too late to compact, or to be woken, while
 // the cache still holds the chat.
 static constexpr int ColdMarginSeconds = 60;
+// How often the time is checked meanwhile: a timer stands still while the
+// computer sleeps, so a single long one would run out too late.
+static int coldCheckIn(qint64 ms)
+{
+    return int(qBound(qint64(1000), ms, qint64(30 * 1000)));
+}
 
 void AgentSession::promptCacheSoon()
 {
@@ -6441,7 +6447,7 @@ void AgentSession::readPromptCache()
         // Past that already (the app was closed meanwhile): only while
         // there's still time for the compaction.
         if (in > -qint64(ColdLeadSeconds - ColdMarginSeconds) * 1000) {
-            m_coldTimer.start(int(qMax<qint64>(in, 1000)));
+            m_coldTimer.start(coldCheckIn(in));
         }
     }
     if (changed) {
@@ -6473,6 +6479,14 @@ bool AgentSession::wakeKeepsChat()
 
 void AgentSession::coldCompact()
 {
+    // Not time yet: only the clock is looked at, not the transcript.
+    if (m_promptCache) {
+        const qint64 in = QDateTime::currentDateTime().msecsTo(m_promptCache->coldAt().addSecs(-ColdLeadSeconds));
+        if (in > 0) {
+            m_coldTimer.start(coldCheckIn(in));
+            return;
+        }
+    }
     // A request since (a phone's turn, a wake): the cache is warm for longer.
     const std::optional<PromptCache::State> now =
         m_sessionId.isEmpty() ? std::nullopt : PromptCache::fromTranscript(ClaudeSessions::projectDir(effectiveCwd()) + u'/' + m_sessionId + u".jsonl"_s);
