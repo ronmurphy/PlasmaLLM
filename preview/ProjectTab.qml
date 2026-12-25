@@ -123,6 +123,7 @@ Item {
         agentTerminal: tab.config.agentTerminal
         blastRadius: tab.config.blastRadius || "agent"
         searchAnswers: tab.config.searchAnswers !== false
+        lookReminders: tab.config.lookReminders !== false
         lspThreads: tab.config.lspThreads || "half"
         lspServersOff: tab.config.lspServersOff || ""
         welcomeAgents: tab.config.welcomeAgents !== false

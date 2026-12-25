@@ -212,6 +212,10 @@ class AgentSession : public QObject
     // knows, the map's short answer goes into its turn (src/agentsearchanswer.cpp,
     // TASKLIST item 56); what came of each is kept in SearchAnswers' file.
     Q_PROPERTY(bool searchAnswers MEMBER m_searchAnswers NOTIFY searchAnswersChanged)
+    // When the agent looks at one thing a step, over and over in a big chat,
+    // a reminder to combine them goes into its turn (src/agentlooks.cpp,
+    // TASKLIST item 75).
+    Q_PROPERTY(bool lookReminders MEMBER m_remindLooks NOTIFY lookRemindersChanged)
     // Which terminal the agent types in: "ask" (it asks you first), "yours"
     // (your terminal tab, so you see each command) or "own" (a tab of its own).
     // This is the setting for all projects; a project can have its own.
@@ -833,6 +837,7 @@ Q_SIGNALS:
     void dailyClothesChanged();
     void blastRadiusChanged();
     void searchAnswersChanged();
+    void lookRemindersChanged();
     // blast_radius's card for devices (companion protocol 24): the
     // _plasmallm/blast notification's params, also kept in sessionLog() at
     // its place. And a finding marked as not a problem (or taken back) in
@@ -1247,6 +1252,11 @@ private:
     void showSearchAnswerOutcome(const SearchAnswer &answer);
     static void writeSearchAnswer(SearchAnswer &answer);
     void settleSearchAnswers(bool chatEnds);
+    // The reminder to look at several things at once (src/agentlooks.cpp):
+    // the calls of the step under way, and what to do once it has ended.
+    void lookToolUpdate(const QString &toolCallId, const QJsonObject &update);
+    void lookStepEnded();
+    void resetLooks();
     // extraAgentPaths as paths, for the chat's folder now.
     QStringList extraAgentRoots() const;
     // wake_me: what wakes the agent, in the chat that asked.
@@ -1381,6 +1391,13 @@ private:
     int m_searchAnswersThisTurn = 0;
     int m_turnSearches = 0;
     int m_turnCodeMapCalls = 0;
+    // The step's calls, each with how many things it looks at (0: it does
+    // more than look); the steps in a row that looked at one thing; and the
+    // reminders sent this turn.
+    bool m_remindLooks = true;
+    QHash<QString, int> m_stepLooks;
+    int m_looksInARow = 0;
+    int m_lookReminders = 0;
     // blast_radius's maps: this turn's start, and the start of the chat's
     // first checked turn (for since "chat"). Read on a worker thread.
     std::shared_ptr<const CodeMap> m_blastBefore;

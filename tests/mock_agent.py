@@ -1471,7 +1471,8 @@ def busy_turn(msg, seconds, context=None):
 def busy_tool(sid, line, n):
     """A busy turn's line after the first: "run COMMAND => OUTPUT" a command as Claude's adapter sends it, with
     what it printed ("\\n" for a line break; it isn't run), "read PATH OFFSET LIMIT" Claude's Read, "wait
-    SECONDS" a pause, "autocompact" Claude compacting by itself."""
+    SECONDS" a pause, "autocompact" Claude compacting by itself, "usage TOKENS" a request to the model starting or
+    ending, "subrun COMMAND" a subagent's command."""
     how, _, rest = line.partition(" ")
     cid = f"busy-{time.monotonic_ns()}-t{n}"
     if how == "wait":
@@ -1479,9 +1480,11 @@ def busy_tool(sid, line, n):
     elif how == "autocompact":  # Claude compacting by itself in the middle of the turn
         compaction(sid, cid, "automatic", 367120, 18500)
         store["sessions"][sid]["used"] = 18500
-    elif how == "run":
+    elif how == "usage":
+        update(sid, claude_usage(int(rest)))
+    elif how in ("run", "subrun"):
         command, _, output = rest.partition(" => ")
-        meta = {"claudeCode": {"toolName": "Bash"}}
+        meta = {"claudeCode": {"toolName": "Bash", **({"parentToolUseId": "toolu_agent"} if how == "subrun" else {})}}
         update(sid, {"_meta": meta, "toolCallId": cid, "sessionUpdate": "tool_call", "rawInput": {}, "status": "pending",
                      "title": "Terminal", "kind": "execute"})
         update(sid, {"_meta": meta, "toolCallId": cid, "sessionUpdate": "tool_call_update", "rawInput": {"command": command},

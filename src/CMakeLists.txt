@@ -56,6 +56,7 @@ target_sources(plasmallmbackend PRIVATE
     agentjournal.cpp
     agentswitch.cpp
     agentsearchanswer.cpp
+    agentlooks.cpp
     searchanswers.cpp searchanswers.h
     agenttoolrules.cpp
     toolnames.cpp toolnames.h

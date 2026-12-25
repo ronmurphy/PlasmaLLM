@@ -41,6 +41,10 @@
       <label>When an agent searches a second time for a code name the code map knows, Plasma LLM gives it the code map's short answer (once per name in a chat), and counts what came of it</label>
       <default>true</default>
     </entry>
+    <entry name="lookReminders" type="Bool">
+      <label>When an agent reads or searches one thing at a time, three steps in a row in a big chat, Plasma LLM reminds it to look at several things at once (at most three times a turn)</label>
+      <default>true</default>
+    </entry>
     <entry name="lspThreads" type="String">
       <label>How much of the processor the language servers (clangd, rust-analyzer) may use as they read a project: half (half the threads) or allButOneCore (all but one core)</label>
       <default>half</default>

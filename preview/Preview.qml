@@ -39,6 +39,7 @@ Window {
         property string agentTerminal: "ask"
         property string blastRadius: "agent"
         property bool searchAnswers: true
+        property bool lookReminders: true
         property string lspThreads: "half"
         property string lspServersOff: ""
         property string extraAgentPaths: "~/.gemini/antigravity-cli/brain"
@@ -926,7 +927,7 @@ Window {
 
         readonly property var keys: ["agentCommand", "agentEnvironment", "workingDirectory", "autoStart", "resumeLastChat",
                                      "showThinking", "showAnimations", "showPixelPeople", "showTabBar", "notifyOnPermission", "notifyOnFinish", "agentScreenshots",
-                                     "agentScreenshotsFrugal", "agentTerminal", "terminalShell", "terminalPlain", "blastRadius", "searchAnswers", "lspThreads", "lspServersOff", "phoneAccess", "phonePort", "tabletTools",
+                                     "agentScreenshotsFrugal", "agentTerminal", "terminalShell", "terminalPlain", "blastRadius", "searchAnswers", "lookReminders", "lspThreads", "lspServersOff", "phoneAccess", "phonePort", "tabletTools",
                                      "tabletApprovalsElsewhere", "notesStartTurns", "showAgentNotes", "welcomeAgents", "tellLastChat", "dailyClothes",
                                      "extraAgentPaths", "compactAt", "compactBeforeCold", "compactInstructions"]
 

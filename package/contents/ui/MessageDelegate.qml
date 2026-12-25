@@ -123,6 +123,9 @@ Item {
         }
         return i18n("code_map's answer: %1", parts.join(" · "));
     }
+    // The reminder to look at several things at once (AgentSession::
+    // lookStepEnded, TASKLIST item 75): folded, as the others.
+    readonly property bool looksTold: fromApp && /^Your last \d+ steps each looked at one thing\./.test(appText)
     // The folded line: the title and the tag in one label that wraps, so a
     // narrow chat shows all of it on two lines instead of cutting it off.
     // The tag's spaces don't break, so it moves to the next line whole
@@ -313,7 +316,7 @@ Item {
         sourceComponent: {
             switch (msg.kind) {
             case "user":
-                return msg.note ? (msg.showNotes ? noteComponent : null) : msg.tour || msg.blastTold || msg.usageTold || msg.searchTold ? tourComponent : userComponent;
+                return msg.note ? (msg.showNotes ? noteComponent : null) : msg.tour || msg.blastTold || msg.usageTold || msg.searchTold || msg.looksTold ? tourComponent : userComponent;
             case "agent":
                 return agentComponent;
             case "thought":
@@ -642,7 +645,7 @@ Item {
                         Layout.leftMargin: Kirigami.Units.smallSpacing
                     }
                     Kirigami.Icon {
-                        source: msg.blastTold ? "dialog-warning" : msg.usageTold ? "dialog-information" : msg.searchTold ? "edit-find" : "help-contents"
+                        source: msg.blastTold ? "dialog-warning" : msg.usageTold ? "dialog-information" : msg.searchTold || msg.looksTold ? "edit-find" : "help-contents"
                         Layout.preferredWidth: Kirigami.Units.iconSizes.small
                         Layout.preferredHeight: Kirigami.Units.iconSizes.small
                     }
@@ -651,6 +654,7 @@ Item {
                         text: msg.blastTold ? i18n("told the agent what blast radius found")
                             : msg.usageTold ? msg.usageTitle
                             : msg.searchTold ? msg.searchLine
+                            : msg.looksTold ? i18n("reminded the agent to look at several things at once")
                             : i18n("gave the agent a short tour")
                         textFormat: msg.searchTold ? Text.StyledText : Text.PlainText
                         wrapMode: msg.searchTold ? Text.Wrap : Text.NoWrap

@@ -784,6 +784,7 @@ AgentSession::AgentSession(QObject *parent)
     setUpBlast();
     connect(this, &AgentSession::turnFinished, this, [this] {
         settleSearchAnswers(false);
+        resetLooks();
         // A switch the user approved, after the compaction in this turn.
         if (m_modelSwitch && m_modelSwitch->armed && !m_modelSwitching) {
             runModelSwitch();
@@ -1358,6 +1359,7 @@ void AgentSession::resetSessionState()
     m_planWarned.clear();
     m_planWarningsDue.clear();
     settleSearchAnswers(true);
+    resetLooks();
     m_toolDiffs.clear();
     m_terminals.clear();
     m_toolStartedAt.clear();
@@ -3670,8 +3672,12 @@ void AgentSession::handleSessionUpdate(const QJsonObject &params)
                 endRemoteTurn(m_remoteTurnCancelled ? u"cancelled"_s : u"end_turn"_s);
             }
         });
+        const bool newNumbers = m_contextUsed != update.value(u"used").toInteger();
         m_contextUsed = update.value(u"used").toInteger();
         m_contextSize = update.value(u"size").toInteger();
+        if (newNumbers && !m_replaying) {
+            lookStepEnded(); // a request to the model started or ended
+        }
         if (!m_replaying && m_compactPending) {
             const PendingCompact pending = *std::exchange(m_compactPending, std::nullopt);
             if (m_contextUsed > 0 && m_contextUsed < pending.before) {
@@ -4025,6 +4031,8 @@ void AgentSession::applyToolCall(const QJsonObject &update, bool isNew)
     }
     // The code map's answer to a repeated search (agentsearchanswer.cpp).
     searchAnswerToolUpdate(id, update, status, edited);
+    // Steps that look at one thing each (agentlooks.cpp).
+    lookToolUpdate(id, update);
 }
 
 QString AgentSession::effectiveModeId() const

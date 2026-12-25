@@ -16,6 +16,7 @@ Kirigami.ScrollablePage {
     property alias cfg_terminalPlain: plainBox.checked
     property string cfg_blastRadius: "agent"
     property alias cfg_searchAnswers: searchAnswersBox.checked
+    property alias cfg_lookReminders: lookRemindersBox.checked
     // What came of the code map's answers this week, in every tab
     // (SearchAnswers' file), read when the page opens.
     readonly property var searchCounts: SearchAnswers.counts(7)
@@ -159,6 +160,19 @@ Kirigami.ScrollablePage {
                 lines.push(i18n("The agents asked code_map themselves %1 times, and searched by hand %2 times.", c.codeMap, c.searches));
                 return lines.join("\n");
             }
+        }
+
+        Item {
+            Kirigami.FormData.isSection: true
+        }
+
+        QQC2.CheckBox {
+            id: lookRemindersBox
+            Kirigami.FormData.label: i18n("One look at a time:")
+            text: i18n("Remind agents to look at several things at once")
+        }
+        SettingNote {
+            text: i18n("Every step an agent takes reads the whole chat again, so three steps that each read one file cost more than one step that reads all three. When an agent does that in a chat of 80k tokens or more, Plasma LLM reminds it during its turn, at most three times a turn. Only for agents that can take a message while they work (Claude). The chat shows it folded.")
         }
 
         Item {

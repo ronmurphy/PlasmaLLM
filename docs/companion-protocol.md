@@ -307,6 +307,13 @@ part. From version 22 a device can ask for only its last messages (see
   file.py:96 · 4 uses in 2 files") with what came of
   it, which it keeps to itself; DroidACP shows the whole text until it
   folds by that start too. Only during a turn: it's never sent later.
+- **The reminder to look at several things at once** (from 2026-12-24, no
+  new version: nothing new is sent): after three steps in a row that each
+  read or searched one thing, PlasmaLLM steers a reminder into the turn,
+  the same way, as one text starting `[From Plasma LLM] Your last 3 steps
+  each looked at one thing. ` (the number may change). PlasmaLLM's chat
+  folds it to "reminded the agent to look at several things at once";
+  DroidACP shows the whole text until it folds by that start too.
 - **How PlasmaLLM shows its own messages** (from 2026-12-01, no new
   version: nothing new is sent): a message the app sent the agent by
   itself is a turn `by: "app"` (wake_me's, the one after restart_app, the

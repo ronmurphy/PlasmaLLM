@@ -280,6 +280,42 @@ std::optional<SearchAnswers::Read> SearchAnswers::readFromCommand(const QString 
     return std::nullopt;
 }
 
+int SearchAnswers::looksIn(const QString &command)
+{
+    static const QSet<QString> lookers{u"cat"_s,  u"head"_s, u"tail"_s, u"sed"_s,  u"awk"_s,  u"nl"_s,   u"less"_s, u"bat"_s, u"grep"_s,
+                                       u"egrep"_s, u"fgrep"_s, u"rg"_s, u"ag"_s,   u"ack"_s,  u"find"_s, u"fd"_s,   u"ls"_s,  u"tree"_s,
+                                       u"wc"_s,   u"jq"_s,   u"stat"_s, u"file"_s, u"diff"_s, u"cmp"_s,  u"sort"_s, u"which"_s};
+    static const QSet<QString> gitLookers{u"status"_s, u"log"_s, u"diff"_s, u"show"_s, u"blame"_s, u"grep"_s, u"ls-files"_s};
+    // Neither a look of their own nor a change.
+    static const QSet<QString> quiet{u"cd"_s, u"pwd"_s, u"echo"_s, u"printf"_s, u"true"_s, u"set"_s, u"export"_s};
+    // Output thrown away or joined (`2>/dev/null`, `2>&1`), not a file written.
+    static const QRegularExpression harmless(uR"((?:\d|&)?>>?\s*(?:/dev/null|&\d))"_s);
+    static const QRegularExpression quoted(uR"('[^']*'|"(?:[^"\\]|\\.)*")"_s);
+    QString bare = command;
+    bare.replace(quoted, u"q"_s).remove(harmless);
+    if (bare.contains(u'>') || bare.contains(u"<<"_s) || bare.contains(u"| tee"_s) || bare.contains(u"xargs"_s)) {
+        return 0;
+    }
+    int looks = 0;
+    for (const QString &part : commandParts(command)) {
+        const QStringList words = commandWords(part);
+        if (words.isEmpty() || words.first().startsWith(u'#') || quiet.contains(words.first())) {
+            continue;
+        }
+        const QString tool = baseName(words.first());
+        const bool inPlace = tool == u"sed"_s && std::any_of(words.cbegin() + 1, words.cend(), [](const QString &w) {
+            return w.startsWith(u"-i"_s) || w.startsWith(u"--in-place"_s);
+        });
+        const bool acts = tool == u"find"_s && (words.contains(u"-delete"_s) || words.contains(u"-exec"_s) || words.contains(u"-execdir"_s));
+        const bool git = tool == u"git"_s && words.size() > 1 && gitLookers.contains(words.at(1));
+        if ((!lookers.contains(tool) && !git) || inPlace || acts) {
+            return 0;
+        }
+        ++looks;
+    }
+    return looks;
+}
+
 QList<SearchAnswers::Hit> SearchAnswers::hitsIn(const QString &output, const QStringList &searchedPaths)
 {
     // `path:12:text` (a path has no `:` of its own here), or `12:text` when

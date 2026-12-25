@@ -337,6 +337,11 @@ Run with `--help` for all options.
     `~/.local/share/plasmallm/codemap-answers.jsonl`, counted in Settings →
     Tools, where it can be turned off (TASKLIST item 56,
     `src/agentsearchanswer.cpp`).
+    In the same way, an agent whose last three steps each read or searched
+    only one thing, in a chat of 80k tokens or more, is reminded to look at
+    several things at once: every step reads the whole chat again, which
+    costs more than most results. At most three times a turn, shown folded;
+    Settings → Tools can turn it off (`src/agentlooks.cpp`).
   - `go_to_definition` and `find_references`: where something is defined
     and every place that uses it, asked of a language server, so exact
     where a search by name isn't; offered when a server can answer and
@@ -1736,6 +1741,7 @@ tests/people_test.py       headless test of the pixel_person tool, Settings' pix
 tests/ui_test.py           headless test of the agent's test window and its ui_* tools
 tests/restart_test.py      headless test of the scheduled restart (/restart): the warnings, the build, the turns it cuts
 tests/steer_test.py        headless test of messages sent while the agent works: into its turn, or waiting for its end
+tests/looks_test.py        headless test of the reminder to look at several things at once
 tests/options_test.py      headless test of each agent's picks (model, effort…) kept per folder and set again
 tests/settings_test.py     headless test of Settings in areas: the three places a setting goes, the pages, Apply and the search
 tests/tools_test.py        headless test of the safeguards on the app's own tools: groups, and naming only tools offered

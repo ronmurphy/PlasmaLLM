@@ -159,7 +159,7 @@ def steps(prompts):
     return "[\n" + "\n".join(out) + "\n]"
 
 
-def start(name, prompts):
+def start(name, prompts, settings=""):
     work = tempfile.mkdtemp(prefix=f"plasmallm-search-{name}-")
     folder = os.path.join(work, "alpha")
     os.makedirs(folder)
@@ -169,7 +169,7 @@ def start(name, prompts):
     config = os.path.join(work, "preview.conf")
     with open(config, "w") as f:
         f.write("[%General]\nautoStart=true\nnotifyOnPermission=false\nnotifyOnFinish=false\n"
-                + ("searchAnswers=false\n" if name == "off" else "")
+                + ("searchAnswers=false\n" if name == "off" else "") + settings
                 + f"\n[Window]\ncurrentTab=0\ntabs={json.dumps(json.dumps([{'folder': folder}]))}\n")
     env = dict(os.environ, HOME=work, XDG_DATA_HOME=os.path.join(work, "data"), XDG_CONFIG_HOME=os.path.join(work, "config"),
                XDG_CACHE_HOME=os.path.join(work, "cache"), MOCK_ACP_STORE=os.path.join(work, "store.json"),

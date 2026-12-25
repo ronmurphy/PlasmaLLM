@@ -46,6 +46,11 @@ public:
     // command (its first one of them), as a Read tool's would be.
     static std::optional<Read> readFromCommand(const QString &command);
 
+    // How many reads and searches a shell command makes, when it does
+    // nothing else (`sed -n 1,9p a.py; grep -rn x src` is 2); 0 when it does,
+    // or when that isn't plain (a loop, a here-document, a file written).
+    static int looksIn(const QString &command);
+
     // A line a search's output names: `path:line:text` (or `path-line-`
     // for context), `line:text` when one file was searched, a bare path
     // for `grep -l` (line 0).
