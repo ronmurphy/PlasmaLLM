@@ -215,6 +215,12 @@ std::pair<QString, QString> nameAndWhy(const QString &said)
     }
     QString why = text.mid(found.capturedEnd()).trimmed();
     why.remove(took);
+    // A runner's columns before the reason, `4s  exit 1  text`: the time
+    // and the exit code aren't why.
+    static const QRegularExpression column(u"^(?:\\(?\\d+(?:\\.\\d+)?\\s*m?s\\)?|\\(?exit -?\\d+\\)?)(?:\\s{2,}|\\t|$)"_s);
+    for (QRegularExpressionMatch c; (c = column.match(why)).hasMatch() && c.capturedLength() > 0;) {
+        why = why.mid(c.capturedEnd()).trimmed();
+    }
     return {text.left(found.capturedStart()).trimmed(), why};
 }
 
@@ -688,6 +694,21 @@ Result readText(const QString &output)
                     t.file = first.file;
                     t.line = first.line;
                     t.message = first.message.isEmpty() ? first.name : first.name + u": "_s + first.message;
+                } else {
+                    // No failure of its own under it: the lines are its
+                    // reason (`FAIL  NAME  4s  text`, then `    expected 4,
+                    // got 3`), after the text the FAIL line had.
+                    QStringList reason;
+                    if (!why.isEmpty()) {
+                        reason.append(why);
+                    }
+                    for (qsizetype j = i + 1; j < end && reason.size() < 5; ++j) {
+                        const QString l = lines.at(j).trimmed();
+                        if (!l.isEmpty() && lineMark(l) != LineMark::Passed) {
+                            reason.append(l);
+                        }
+                    }
+                    t.message = reason.join(u'\n');
                 }
                 for (qsizetype j = i + 1; j < end; ++j) {
                     nested.insert(j);

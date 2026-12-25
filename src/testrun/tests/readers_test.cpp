@@ -321,6 +321,25 @@ TEST(go_tap_and_a_home_made_runner)
     CHECK_EQ(own.summary, QStringList{u"41 passed, 1 failed"_s});
 }
 
+TEST(the_lines_under_a_fail_are_its_reason)
+{
+    // A home-made runner's columns (time, exit code), then the reason on
+    // the line and under it.
+    const TestRun::Result r = TestRun::readText(u"  ok    the door opens   1s\n"
+                                                u"  FAIL  a moved item stays near  4s  exit 1  the item moved\n"
+                                                u"        expected 4, got 3\n"
+                                                u"        at tests/items.gd:12\n"
+                                                u"  ok    the map loads   2s\n"_s);
+    CHECK_EQ(names(r.tests), (QStringList{u"the door opens"_s, u"a moved item stays near"_s, u"the map loads"_s}));
+    const Test f = r.failures().first();
+    CHECK_EQ(f.message, u"the item moved\nexpected 4, got 3\nat tests/items.gd:12"_s);
+    CHECK_EQ(f.file, u"tests/items.gd"_s);
+    CHECK_EQ(f.line, 12);
+    // Only columns: the lines under it are the whole reason.
+    const TestRun::Result bare = TestRun::readText(u"FAIL  saves  0.3s  exit 2\n    no space left\n"_s);
+    CHECK_EQ(bare.failures().first().message, u"no space left"_s);
+}
+
 TEST(our_cpp_checks_put_the_place_before_the_fail)
 {
     // src/codemap/tests/main.cpp's output, stderr and stdout together.
