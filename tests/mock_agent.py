@@ -1328,7 +1328,7 @@ def mcp_selftest(server):
     sys.stderr.flush()
 
 
-def call_client_tool(sid, tool_id, name, args, server_name=None, style="claude", show_instructions=False):
+def call_client_tool(sid, tool_id, name, args, server_name=None, style="claude", show_instructions=False, threaded=False):
     """Calls a tool on the client's MCP server, shown as a tool call like Claude's adapter does
     (with show_instructions, the server's instructions said in the chat first)."""
     # An agent without HTTP takes only the stdio servers (no "type", as ACP has them).
@@ -1364,7 +1364,9 @@ def call_client_tool(sid, tool_id, name, args, server_name=None, style="claude",
         style = "antigravity"
     tool_name = f"mcp__{server['name']}__{name}" if style == "claude" else f"mcp_{server['name']}_{name}"
     # MOCK_ASK_APP_TOOLS=1: asks for the app's own tools too, as Claude's adapter does in Manual mode.
-    asks = (server["name"] == "tablet" and name in TABLET_ACTIONS) or (server["name"] == "plasmallm" and bool(os.environ.get("MOCK_ASK_APP_TOOLS")))
+    # A busy turn's thread can't wait for the answer: the main loop reads it.
+    asks = not threaded and ((server["name"] == "tablet" and name in TABLET_ACTIONS)
+                             or (server["name"] == "plasmallm" and bool(os.environ.get("MOCK_ASK_APP_TOOLS"))))
     if style == "claude":
         claude_meta = {"claudeCode": {"toolName": tool_name}}
         update(sid, {"sessionUpdate": "tool_call", "toolCallId": tool_id, "title": tool_name, "_meta": claude_meta,
@@ -1470,13 +1472,16 @@ def busy_turn(msg, seconds, context=None):
 
 def busy_tool(sid, line, n):
     """A busy turn's line after the first: "run COMMAND => OUTPUT" a command as Claude's adapter sends it, with
-    what it printed ("\\n" for a line break; it isn't run), "read PATH OFFSET LIMIT" Claude's Read, "wait
+    what it printed ("\\n" for a line break; it isn't run), "tool NAME JSON" one of the client's tools, "read PATH OFFSET LIMIT" Claude's Read, "wait
     SECONDS" a pause, "autocompact" Claude compacting by itself, "usage TOKENS" a request to the model starting or
     ending, "subrun COMMAND" a subagent's command."""
     how, _, rest = line.partition(" ")
     cid = f"busy-{time.monotonic_ns()}-t{n}"
     if how == "wait":
         time.sleep(float(rest))
+    elif how == "tool":  # one of the client's, as a "tool" turn calls it
+        name, _, args = rest.partition(" ")
+        call_client_tool(sid, cid, name, json.loads(args) if args.strip() else {}, None, threaded=True)
     elif how == "autocompact":  # Claude compacting by itself in the middle of the turn
         compaction(sid, cid, "automatic", 367120, 18500)
         store["sessions"][sid]["used"] = 18500

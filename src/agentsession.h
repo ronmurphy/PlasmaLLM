@@ -33,6 +33,10 @@ class QProcess;
 
 class JsonRpcPeer;
 class CodeMap;
+namespace TestRun
+{
+struct Result;
+}
 namespace Blast
 {
 struct Report;
@@ -767,6 +771,8 @@ public:
     // A blast_radius card's "Not a problem" (or its Undo): the finding, by
     // its Blast::Finding::key, isn't shown or told again in this project.
     Q_INVOKABLE void blastNotAProblem(const QString &key, bool notAProblem);
+    // The Stop on run_tests' card.
+    Q_INVOKABLE void stopTests();
     // A chat's own project folder (never home or /), or empty: where
     // "Not a problem" is kept, and the code map and language servers read.
     static QString projectFolder(const QString &workingDirectory);
@@ -1184,6 +1190,22 @@ private:
     void deliverBlast();
     void blastTool(int callId, const QJsonObject &arguments);
     void answerWaitingBlastCalls();
+    // run_tests and test_setup (src/agenttests.cpp, docs/run-tests.md).
+    void setUpTests();
+    void appendTestTools(QJsonArray &tools, const QJsonObject &worktreeArgument) const;
+    void runTestsTool(int callId, const QJsonObject &arguments);
+    void testSetupTool(int callId, const QJsonObject &arguments);
+    void waitForTests(int callId);
+    void showTests();
+    void testsFinished(const TestRun::Result &result);
+    void deliverTests();
+    void dropTests();
+    QString testsUnderWay() const;
+    // "tests running", for the other agents; empty without a run.
+    QString testsState() const;
+    // Asks the user something of the app's own, as a permission card.
+    // `then` hears whether they allowed it, and whether they answered at all.
+    void askUser(const QString &title, const QString &command, std::function<void(bool allowed, bool answered)> then);
     void maybeCompact();
     bool compactOffered(bool *takesInstructions = nullptr) const;
     // Reads the cache's state from the transcript again, soon (once for a burst
@@ -1420,6 +1442,12 @@ private:
     // The start's map is being read, and the tool's calls waiting for it.
     bool m_blastReading = false;
     QList<std::pair<int, QJsonObject>> m_blastWaitingCalls;
+    // This tab's run of its tests, and a result waiting for the turn to end,
+    // with the chat it's for.
+    struct Tests;
+    std::shared_ptr<Tests> m_tests;
+    QString m_testsMessage;
+    QString m_testsMessageFor;
     // The guard on what the agent hears: once per message from a person,
     // and each finding (Blast::Finding::key) once in a chat.
     bool m_blastToldSinceUser = false;
@@ -1583,6 +1611,8 @@ private:
 
     QSet<QString> m_staleSessions; // sessions we left; their late updates are ignored
     QHash<QString, QJsonValue> m_pendingPermissions; // requestKey -> JSON-RPC id
+    // Those the app asks itself (askUser): no JSON-RPC id, but who hears the answer.
+    QHash<QString, std::function<void(bool allowed, bool answered)>> m_appQuestions;
     // The app's own "Always allow" options (chat / project), for agents without allow_always.
     struct ChatAllowOffer {
         QString sessionId;

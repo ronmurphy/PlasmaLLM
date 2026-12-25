@@ -20,7 +20,9 @@ namespace
 //   `show` only changes what the side panel shows;
 // - "seen": changes something the user sees in the app as it happens and can
 //   undo or cancel there (a wake, the to-do list, the agent's own look, its
-//   own offscreen test window);
+//   own offscreen test window, a run of the tests), or that the app itself
+//   asks the user about (test_setup, whose command must be approved even by
+//   an agent that is always allowed);
 // - "asks": anything else, which the user should approve.
 // A new tool goes in here, or the tests fail.
 const QHash<QString, QString> &toolGroups()
@@ -53,6 +55,8 @@ const QHash<QString, QString> &toolGroups()
         {u"todo_done"_s, u"seen"_s},
         {u"journal_write"_s, u"seen"_s},
         {u"wake_me"_s, u"seen"_s},
+        {u"run_tests"_s, u"seen"_s},
+        {u"test_setup"_s, u"seen"_s},
         {u"ui_key"_s, u"seen"_s},
         {u"ui_scroll"_s, u"seen"_s},
         {u"ui_start"_s, u"seen"_s},
@@ -297,6 +301,11 @@ QString AgentSession::toolInstructions(const QJsonArray &tools, bool brief)
          "file still imported, a doc still naming it), since your turn started, the chat's or a git commit: ask it (since a commit) before building, to see "
          "what a change may have broken. The app also checks when your turn ends."_s,
          u"blast_radius lists code/doc breakages since a turn, chat, or commit; check before building."_s},
+        {{u"run_tests"_s, u"test_setup"_s},
+         u"run_tests runs the project's tests with a command the user approved once (propose it with test_setup): the failures first with "
+         "file and line, which are new since the last run, what was fixed or skipped. Use it instead of the test command in your shell; "
+         "a long run goes on in the background and its result is sent to you."_s,
+         u"run_tests runs the project's tests (command approved once with test_setup) and says what newly fails; use it instead of the shell."_s},
     };
     QStringList out{u"Tools of Plasma LLM, the desktop app the user is chatting with you in."_s};
     for (const Part &part : parts) {

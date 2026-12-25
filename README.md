@@ -359,6 +359,14 @@ Run with `--help` for all options.
     place opens the file at that line, and "Not a problem" means that one
     isn't shown or told again in the project. Phones and tablets get the
     card too, with the lines around each place, and can mark one there.
+  - `run_tests` and `test_setup`: the agent runs the project's tests with
+    a command you approve once, and hears what failed first, with file and
+    line, which failures are new since the last run, and what was fixed or
+    skipped. The chat shows a bar that fills up as tests end, with a Stop,
+    then the failures with links to their lines. A long run goes on in the
+    background, and the agent gets the result when it's done. The tabs take
+    turns, so two test runs don't slow each other (or you) down. Settings →
+    Agents lists the commands you approved, each with Remove.
 - **Session controls** from the agent: mode (e.g. plan mode), model and other
   options (the model, effort and the like you pick, here or on a device,
   are kept per agent and project folder and set again on each new or
@@ -813,7 +821,8 @@ random per-run key to the agent with each chat. Claude sees the tools as
 the agent asks before using one, the app answers yes itself for the tools
 that change nothing (code_map, read_log…) or only what the user sees happen
 in the app and can undo there (wake_me, the to-do list, the agent's pixel
-person, its test window), as Kognit does; the rest (note_send, restart_app,
+person, its test window, a run of the tests), as Kognit does. test_setup is
+answered too, as the app then asks you itself; the rest (note_send, restart_app,
 the terminal's, extra_paths) are asked as usual, and "Always allow" stops
 that. The groups are in `src/agenttoolrules.cpp`. An agent whose
 approvals have no "Always allow" (Antigravity's offer only Allow and Deny)
@@ -1074,6 +1083,25 @@ installed with the app; the window finds it next to its own program.
   (`_plasmallm/blast`, with each place's lines of code), live and in the
   chat's history, and their "Not a problem" counts as the window's
   (`src/phoneblast.cpp`, docs/companion-protocol.md).
+- **`run_tests`** (`only`: names of tests, `last`: the last result again,
+  `stop`, `worktree`) and **`test_setup`** (`command`, `only_arguments` with
+  `{names}` where the names go, `build`, `results`, `junit_folder`, `watch`,
+  `show`, `timeout`, `remove`): the project's tests, run without a shell and
+  read by `src/testrun/` (`docs/run-tests.md`). The app asks you itself
+  before a new or changed command is set up, whatever the agent's mode and
+  whatever it's always allowed; a change of how the output is read asks
+  nothing. The commands are kept in `plasmallm/test-setups.json` in the data
+  folder, never read from the project, one for a repository and all its
+  worktrees. The answer has the failures first, compared with that folder's
+  last run (`~/.cache/plasmallm/tests/`, with the whole output of its last
+  10 runs), and the files changed since then or edited while the tests ran.
+  A run of over 20 seconds answers "still running", and its result goes into
+  the agent's turn, or starts one (before a `wake_me`, which stays). Whole
+  runs go one at a time across the tabs, and one folder has one run at a
+  time; named tests start at once. Stopping the agent's turn ends a run
+  started in it, and so does opening another chat in the tab. `notes_read`
+  says whose tests run, and `restart_app` doesn't restart over them unless
+  told to (`end_tests`).
 - **Worktrees** (`src/git/`, `src/workplaces.*`, `docs/worktrees.md`):
   `code_map`, `blast_radius` and the language server tools read one folder,
   and follow the agent into a git worktree of the project.
@@ -1262,6 +1290,17 @@ mock agent's `wait SECONDS` pauses, so the app has read the map a turn
 starts with. `build/bin/blast_test` and `build/bin/blast_lsp_test` (from
 `src/blast/tests`, run by `run_all.py` as `blast_check` and `blast_lsp`)
 test the check itself (from Kognit), without the app.
+
+`tests/run_tests_test.py` tests `run_tests` and `test_setup` in the app,
+headless, with the mock agent in two tabs and a small script as each
+project's test runner: the app asking for the command itself, your No and
+Yes, a changed command asking again; new, repeated and fixed failures,
+skipped ones, named runs, the last result again; a slow run's result in a
+turn of its own and into a running one, with a `wake_me` left alone; the
+other tab waiting its turn; the card's Stop, the agent's, a stopped turn and
+another chat opened; and Settings' list. `build/bin/testrun_test` (from
+`src/testrun/tests`, run by `run_all.py` as `testrun`) tests the running and
+the reading of each runner's output (from Kognit), without the app.
 
 `tests/blast_phone_test.py` tests the card on devices (protocol 24), with
 stand-in phones: the card after the turn and before the message to the
@@ -1696,6 +1735,11 @@ src/                       C++ QML plugin (io.github.plasmallm.backend); Qt only
   lsp/tests/               its tests (lsp_test), with fake_lsp.py standing in for a server
   blast/                   blast_radius's check: what changes may have broken, from two code maps, a git commit's, a server's word (from Kognit)
   blast/tests/             its tests (blast_test, blast_lsp_test) and blast_time, which times it on a real project
+  testrun/                 run_tests' module: running a project's tests, reading what the runner printed or its JUnit XML, comparing with the last run; Qt Core only (from Kognit)
+  testrun/tests/           its tests (testrun_test)
+  agenttests.cpp           run_tests and test_setup in the app: the approval, the card, the answer and the result that comes later
+  testqueue.*              the tabs' test runs taking turns, and what git says changed since the last one
+  testsetups.*             the approved test commands (test-setups.json), and each folder's last result and logs
   git/                     git as the app needs it: a project's worktrees, and which one the code tools read; Qt Core only (from Kognit)
   git/tests/               its tests (git_test), with real repositories
   agentblast.cpp           blast_radius in the app: the map at each turn's start, the check at its end, the card and "Not a problem", the agent's message and tool
@@ -1748,6 +1792,7 @@ tests/tools_test.py        headless test of the safeguards on the app's own tool
 tests/lsp_tools_test.py    headless test of go_to_definition, find_references and find_implementations, with a stand-in language server
 tests/diagnostic_log_test.py headless test of a chat's diagnostic log: the files, the summary, the agent told, a restart
 tests/build_number_test.py the build number and version: the script on throwaway repositories (bN, bN+, dev, 0.2.N, not rewritten), and --version
+tests/run_tests_test.py    headless test of run_tests and test_setup: the approval, results, late results, taking turns, stopping, the card
 tests/worktrees_test.py    headless test of the code tools following the agent into a git worktree: the note, the argument, blast_radius
 tests/agents_test.py       headless test of tabs with other agents, from a phone: the list, a new tab, show and close, a restart
 tests/welcome_test.py      headless test of the tour for an agent new to a project: once per agent and folder, the setting

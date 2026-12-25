@@ -97,6 +97,12 @@ public:
     void appendSwitch(const QString &key, const QString &agent, const QVariantMap &details);
     void setSwitchState(const QString &key, const QString &state, const QString &outcome);
 
+    // A run of the project's tests (src/agenttests.cpp), as a card found again
+    // by its key: `details` holds its state and counts, and once it has ended
+    // the lists of tests, `text` (what the agent was told) among them.
+    void appendTests(const QString &key, const QVariantMap &details);
+    void updateTests(const QString &key, const QVariantMap &details);
+
     // `patch` keys: title, toolKind, toolStatus, content, locations, rawInput, rawOutput, added, removed,
     // startedAt, finishedAt.
     void upsertTool(const QString &toolCallId, const QVariantMap &patch);

@@ -11,6 +11,9 @@ add_subdirectory(lsp)
 # blast_radius (src/blast/, docs/blast-radius.md): what a turn's changes may
 # have broken, from the code map, checked by a language server when one runs.
 add_subdirectory(blast)
+# run_tests (src/testrun/, docs/run-tests.md): a project's tests run, their
+# results read and compared with the last run. Qt Core only, with its own tests.
+add_subdirectory(testrun)
 
 ecm_add_qml_module(plasmallmbackend URI io.github.plasmallm.backend GENERATE_PLUGIN_SOURCE)
 
@@ -57,6 +60,9 @@ target_sources(plasmallmbackend PRIVATE
     agentswitch.cpp
     agentsearchanswer.cpp
     agentlooks.cpp
+    agenttests.cpp
+    testqueue.cpp testqueue.h
+    testsetups.cpp testsetups.h
     searchanswers.cpp searchanswers.h
     agenttoolrules.cpp
     toolnames.cpp toolnames.h
@@ -89,6 +95,7 @@ target_link_libraries(plasmallmbackend PRIVATE
     plasmallmlsp
     plasmallmblastlsp
     plasmallmgit
+    plasmallmtestrun
     Qt::Core
     Qt::Gui
     Qt::Network

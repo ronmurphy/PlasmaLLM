@@ -187,7 +187,7 @@ void AgentSession::noteTool(int callId, const QString &tool, const QJsonObject &
         lines.append(u"- %1%2: %3, %4"_s.arg(m_noteBoard->nameOf(agent),
                                              agent == this ? u" (you)"_s : QString(),
                                              FileUtils().displayPath(agent->workingDirectory()),
-                                             agent->noteState()));
+                                             agent->testsState().isEmpty() ? agent->noteState() : QString(agent->noteState() + u", "_s + agent->testsState())));
     }
     const QList<NoteBoard::Note> pending = m_noteBoard->pendingFor(this);
     lines.append(QString());
@@ -218,7 +218,7 @@ void AgentSession::deliverNotes()
     if (!m_noteBoard || m_status != Ready || m_sessionId.isEmpty() || m_queuedPrompt || m_restartPending || m_replaying || m_quitting) {
         return;
     }
-    if ((m_wake && !m_wake->reason.isEmpty()) || !m_urgentText.isEmpty() || !m_blastMessage.isEmpty()) {
+    if ((m_wake && !m_wake->reason.isEmpty()) || !m_urgentText.isEmpty() || !m_blastMessage.isEmpty() || !m_testsMessage.isEmpty()) {
         return; // the wake (or the app's message) goes first; this is called again after its turn
     }
     // The user's message to every tab goes first. It's theirs, so neither the

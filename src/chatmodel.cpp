@@ -354,6 +354,29 @@ void ChatModel::setSwitchState(const QString &key, const QString &state, const Q
     }
 }
 
+void ChatModel::appendTests(const QString &key, const QVariantMap &details)
+{
+    Item item;
+    item.kind = u"tests"_s;
+    item.requestKey = key;
+    item.content = QVariantList{details};
+    append(std::move(item));
+}
+
+void ChatModel::updateTests(const QString &key, const QVariantMap &details)
+{
+    for (int row = int(m_items.size()) - 1; row >= 0; --row) {
+        Item &item = m_items[row];
+        if (item.kind == u"tests"_s && item.requestKey == key) {
+            item.content = QVariantList{details};
+            item.text = details.value(u"text"_s).toString();
+            item.outcome = details.value(u"state"_s).toString();
+            markDirty(row);
+            return;
+        }
+    }
+}
+
 void ChatModel::upsertTool(const QString &toolCallId, const QVariantMap &patch)
 {
     int row = m_toolRows.value(toolCallId, -1);
@@ -551,6 +574,8 @@ QString ChatModel::transcript() const
             }
             parts << u"> blast (%1): %2"_s.arg(item.outcome, item.text)
                     + (marked.isEmpty() ? QString() : QString(u"\nNot a problem: "_s + marked.join(u", "_s)));
+        } else if (item.kind == u"tests"_s) {
+            parts << u"> tests (%1): %2"_s.arg(item.outcome, item.text);
         } else if (item.kind == u"switch"_s) {
             const QVariantMap details = item.content.value(0).toMap();
             parts << u"> switch (%1): %2 suggests %3 (now %4): %5%6"_s.arg(item.severity,

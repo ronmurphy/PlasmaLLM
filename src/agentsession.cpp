@@ -23,6 +23,7 @@
 #include "lsp/manager.h"
 #include "lsp/servers.h"
 #include "screenshots.h"
+#include "testqueue.h"
 #include "todolist.h"
 #include "toolnames.h"
 
@@ -782,6 +783,7 @@ AgentSession::AgentSession(QObject *parent)
         }
     });
     setUpBlast();
+    setUpTests();
     connect(this, &AgentSession::turnFinished, this, [this] {
         settleSearchAnswers(false);
         resetLooks();
@@ -798,6 +800,7 @@ AgentSession::~AgentSession()
 {
     m_shuttingDown = true;
     QtMessages::unfollow(this);
+    dropTests();
     if (m_noteBoard) {
         m_noteBoard->leave(this);
     }
@@ -4250,11 +4253,17 @@ void AgentSession::respondPermission(const QString &requestKey, const QString &o
             }
         }
     }
-    m_peer->sendResult(id, QJsonObject{{u"outcome"_s, QJsonObject{{u"outcome"_s, u"selected"_s}, {u"optionId"_s, answer}}}});
+    const auto question = m_appQuestions.take(requestKey);
+    if (!question) {
+        m_peer->sendResult(id, QJsonObject{{u"outcome"_s, QJsonObject{{u"outcome"_s, u"selected"_s}, {u"optionId"_s, answer}}}});
+    }
     m_chat->resolvePermission(requestKey, optionId);
     m_permissionParams.remove(requestKey);
     Q_EMIT pendingPermissionCountChanged();
     Q_EMIT permissionSettled(requestKey);
+    if (question) {
+        question(optionId == u"allow"_s, true);
+    }
     for (const QString &other : std::as_const(alsoAllowed)) {
         respondPermission(other, optionId);
     }
@@ -4267,7 +4276,11 @@ void AgentSession::cancelPendingPermissions(const QString &outcome)
     }
     const auto pending = std::exchange(m_pendingPermissions, {});
     for (auto it = pending.cbegin(); it != pending.cend(); ++it) {
-        m_peer->sendResult(it.value(), QJsonObject{{u"outcome"_s, QJsonObject{{u"outcome"_s, u"cancelled"_s}}}});
+        if (const auto question = m_appQuestions.take(it.key())) {
+            question(false, false);
+        } else {
+            m_peer->sendResult(it.value(), QJsonObject{{u"outcome"_s, QJsonObject{{u"outcome"_s, u"cancelled"_s}}}});
+        }
         m_chat->resolvePermissionWithText(it.key(), outcome);
         m_permissionParams.remove(it.key());
         m_chatAllowOffers.remove(it.key());
@@ -5123,6 +5136,7 @@ void AgentSession::updateAgentTools()
          }},
         {u"annotations"_s, QJsonObject{{u"readOnlyHint"_s, true}, {u"openWorldHint"_s, false}}},
     });
+    appendTestTools(tools, worktreeArgument);
     // Only when a language server can answer here, naming the languages.
     if (const QList<const Lsp::ServerKind *> servers = offeredLspServers(); !servers.isEmpty()) {
         QStringList languages;
@@ -5452,7 +5466,12 @@ void AgentSession::updateAgentTools()
                  {u"properties"_s,
                   QJsonObject{{u"rebuild"_s,
                                QJsonObject{{u"type"_s, u"boolean"_s},
-                                           {u"description"_s, u"Build before restarting (default true). False restarts the current build."_s}}}}},
+                                           {u"description"_s, u"Build before restarting (default true). False restarts the current build."_s}}},
+                              {u"end_tests"_s,
+                               QJsonObject{{u"type"_s, u"boolean"_s},
+                                           {u"description"_s,
+                                            u"Restart even while tests started with run_tests run, in any tab, which ends them. Without "
+                                            "it you're told whose they are and nothing restarts."_s}}}}},
              }},
             {u"annotations"_s,
              QJsonObject{{u"readOnlyHint"_s, false}, {u"destructiveHint"_s, false}, {u"idempotentHint"_s, false}, {u"openWorldHint"_s, false}}},
@@ -5902,6 +5921,14 @@ void AgentSession::handleToolCall(int callId, const QString &tool, const QJsonOb
     }
     if (tool == u"blast_radius"_s) {
         blastTool(callId, arguments);
+        return;
+    }
+    if (tool == u"run_tests"_s) {
+        runTestsTool(callId, arguments);
+        return;
+    }
+    if (tool == u"test_setup"_s) {
+        testSetupTool(callId, arguments);
         return;
     }
     if (tool == u"context_check"_s || tool == u"week_check"_s) {
@@ -7225,9 +7252,9 @@ void AgentSession::deliverWake()
         return;
     }
     // A running turn (or a restart on the way) goes first, and what
-    // blast_radius found for the agent; statusChanged calls this again when
-    // the chat is ready.
-    if (m_status != Ready || m_queuedPrompt || m_restartPending || m_quitting || !m_blastMessage.isEmpty()) {
+    // blast_radius found for the agent or how its tests went; statusChanged
+    // calls this again when the chat is ready.
+    if (m_status != Ready || m_queuedPrompt || m_restartPending || m_quitting || !m_blastMessage.isEmpty() || !m_testsMessage.isEmpty()) {
         return;
     }
     const Wake wake = *m_wake;
@@ -7327,6 +7354,14 @@ void AgentSession::restartAppTool(int callId, const QJsonObject &arguments)
     }
     if (m_restartPending || m_buildProcess) {
         m_toolServer->reply(callId, McpServer::textResult(u"A restart is already on its way."_s, true));
+        return;
+    }
+    // Another tab's tests would be cut off halfway, and its agent never hear.
+    if (const QStringList running = TestQueue::instance()->describeRunning(); !running.isEmpty() && !arguments.value(u"end_tests").toBool()) {
+        m_toolServer->reply(callId,
+                            McpServer::textResult(u"Not restarted: that would end tests that are running now, in the tab %1. Wait for them (wake_me with "
+                                                  "`minutes`, then try again), or say `end_tests: true` if they may be cut off."_s.arg(running.join(u", "_s)),
+                                                  true));
         return;
     }
     if (!arguments.value(u"rebuild").toBool(true)) {

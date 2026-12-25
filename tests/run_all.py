@@ -41,8 +41,10 @@ LSP = "lsp"  # src/lsp/tests, likewise
 BLAST_CHECK = "blast_check"
 BLAST_LSP = "blast_lsp"
 GIT = "git"  # src/git/tests: worktrees, and the folder the code tools read; needs git
+TESTRUN = "testrun"  # src/testrun/tests: running tests and reading their results ("run_tests" is the app's side)
 COMMANDSTART = "commandstart"  # src/tests: "Always allow" by how a command starts
-PROGRAMS = {CODEMAP: "codemap_test", LSP: "lsp_test", BLAST_CHECK: "blast_test", BLAST_LSP: "blast_lsp_test", GIT: "git_test", COMMANDSTART: "commandstart_test"}
+PROGRAMS = {CODEMAP: "codemap_test", LSP: "lsp_test", BLAST_CHECK: "blast_test", BLAST_LSP: "blast_lsp_test", GIT: "git_test", COMMANDSTART: "commandstart_test",
+            TESTRUN: "testrun_test"}
 
 
 def suites():

@@ -126,6 +126,9 @@ Item {
     // The reminder to look at several things at once (AgentSession::
     // lookStepEnded, TASKLIST item 75): folded, as the others.
     readonly property bool looksTold: fromApp && /^Your last \d+ steps each looked at one thing\./.test(appText)
+    // How the agent's tests went, told after its call was answered
+    // (AgentSession::testsFinished): folded, as their card above says the same.
+    readonly property bool testsTold: fromApp && appText.startsWith("The tests you started with run_tests ")
     // The folded line: the title and the tag in one label that wraps, so a
     // narrow chat shows all of it on two lines instead of cutting it off.
     // The tag's spaces don't break, so it moves to the next line whole
@@ -195,6 +198,11 @@ Item {
             return i18n("Plasma LLM's status");
         case "devices":
             return i18n("Connected devices");
+        case "run_tests":
+            return input.stop ? i18n("Stops the tests") : input.last ? i18n("The last test results")
+                : input.only && input.only.length > 0 ? i18n("Runs some of the tests: %1", String(input.only)) : i18n("Runs the tests");
+        case "test_setup":
+            return i18n("Sets up the project's tests");
         case "pixel_person":
             return i18n("Designs its pixel person");
         case "get_dressed":
@@ -316,7 +324,7 @@ Item {
         sourceComponent: {
             switch (msg.kind) {
             case "user":
-                return msg.note ? (msg.showNotes ? noteComponent : null) : msg.tour || msg.blastTold || msg.usageTold || msg.searchTold || msg.looksTold ? tourComponent : userComponent;
+                return msg.note ? (msg.showNotes ? noteComponent : null) : msg.tour || msg.blastTold || msg.usageTold || msg.searchTold || msg.looksTold || msg.testsTold ? tourComponent : userComponent;
             case "agent":
                 return agentComponent;
             case "thought":
@@ -329,6 +337,8 @@ Item {
                 return msg.usageTold ? tourComponent : noticeComponent;
             case "blast":
                 return blastComponent;
+            case "tests":
+                return testsComponent;
             case "switch":
                 return switchComponent;
             }
@@ -597,6 +607,18 @@ Item {
     }
 
     Component {
+        id: testsComponent
+
+        TestsCard {
+            session: msg.session
+            details: msg.content.length > 0 ? msg.content[0] : ({})
+            cardStates: msg.cardStates
+            stateKey: "tests:" + msg.requestKey
+            onOpenFileRequested: (path, line) => msg.openFileRequested(path, line)
+        }
+    }
+
+    Component {
         id: switchComponent
 
         SwitchCard {
@@ -645,7 +667,7 @@ Item {
                         Layout.leftMargin: Kirigami.Units.smallSpacing
                     }
                     Kirigami.Icon {
-                        source: msg.blastTold ? "dialog-warning" : msg.usageTold ? "dialog-information" : msg.searchTold || msg.looksTold ? "edit-find" : "help-contents"
+                        source: msg.blastTold ? "dialog-warning" : msg.usageTold ? "dialog-information" : msg.searchTold || msg.looksTold ? "edit-find" : msg.testsTold ? "system-run" : "help-contents"
                         Layout.preferredWidth: Kirigami.Units.iconSizes.small
                         Layout.preferredHeight: Kirigami.Units.iconSizes.small
                     }
@@ -655,6 +677,7 @@ Item {
                             : msg.usageTold ? msg.usageTitle
                             : msg.searchTold ? msg.searchLine
                             : msg.looksTold ? i18n("reminded the agent to look at several things at once")
+                            : msg.testsTold ? i18n("told the agent how its tests went")
                             : i18n("gave the agent a short tour")
                         textFormat: msg.searchTold ? Text.StyledText : Text.PlainText
                         wrapMode: msg.searchTold ? Text.Wrap : Text.NoWrap

@@ -9,6 +9,8 @@
 // A failed check prints its file and line (and, for CHECK_EQ, both values,
 // through QDebug: give your own structs an operator<<(QDebug, …) in the
 // test file) and the test goes on. tests/main.cpp runs every TEST.
+// CHECK_EQ copies both values first, so one inside a temporary (a list a
+// function returned) is still there to compare.
 
 #pragma once
 
@@ -70,8 +72,8 @@ void fail(const char *file, int line, const QString &what);
 
 #define CHECK_EQ(actual, expected)                                                                                                                             \
     do {                                                                                                                                                       \
-        const auto &actual_ = (actual);                                                                                                                        \
-        const auto &expected_ = (expected);                                                                                                                    \
+        const auto actual_ = (actual);                                                                                                                         \
+        const auto expected_ = (expected);                                                                                                                     \
         if (!(actual_ == expected_)) {                                                                                                                         \
             Check::fail(__FILE__, __LINE__,                                                                                                                    \
                         QStringLiteral(#actual) + QStringLiteral("\n      got:      ") + Check::show(actual_) + QStringLiteral("\n      expected: ")             \

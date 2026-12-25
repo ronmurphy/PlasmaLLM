@@ -74,6 +74,9 @@ Kirigami.ScrollablePage {
         AgentKeys {
             id: agentKeys
         }
+        TestSetups {
+            id: testSetups
+        }
         AllowRules {
             id: allowRules
         }
@@ -199,6 +202,53 @@ Kirigami.ScrollablePage {
                 text: allowRules.projectRules.length === 0
                     ? i18n("Tools or commands you allow with “in this project (every chat)” appear here, kept in %1. Chat-only rules are in the chat's menu under “Always allowed here…”.", FileUtils.displayPath(allowRules.path()))
                     : i18n("Kept in %1. Chat-only rules are in each chat's menu under “Always allowed here…”.", FileUtils.displayPath(allowRules.path()))
+            }
+        }
+
+        // run_tests' commands: approved once for a project (TestSetups).
+        ColumnLayout {
+            Kirigami.FormData.label: i18n("Test commands:")
+            Layout.fillWidth: true
+            Layout.maximumWidth: Kirigami.Units.gridUnit * 28
+            spacing: Kirigami.Units.smallSpacing
+
+            Repeater {
+                model: testSetups.setups
+                delegate: RowLayout {
+                    id: setupRow
+                    required property var modelData
+                    Layout.fillWidth: true
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 0
+                        QQC2.Label {
+                            Layout.fillWidth: true
+                            elide: Text.ElideMiddle
+                            text: setupRow.modelData.command
+                            font: Kirigami.Theme.fixedWidthFont
+                            QQC2.ToolTip.text: setupRow.modelData.all
+                            QQC2.ToolTip.visible: setupHover.hovered
+                            HoverHandler {
+                                id: setupHover
+                            }
+                        }
+                        QQC2.Label {
+                            Layout.fillWidth: true
+                            elide: Text.ElideMiddle
+                            text: FileUtils.displayPath(setupRow.modelData.folder)
+                            font: Kirigami.Theme.smallFont
+                            opacity: 0.7
+                        }
+                    }
+                    QQC2.Button {
+                        icon.name: "edit-delete"
+                        text: i18n("Remove")
+                        onClicked: testSetups.remove(setupRow.modelData.key)
+                    }
+                }
+            }
+            SettingNote {
+                text: i18n("What agents may run as a project's tests, once you allowed it. A changed command asks you again.")
             }
         }
 
