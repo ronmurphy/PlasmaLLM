@@ -744,6 +744,7 @@ Item {
         id: noticeComponent
 
         RowLayout {
+            id: noticeRow
             readonly property color tone: msg.severity === "error" ? Kirigami.Theme.negativeTextColor
                                         : msg.severity === "warning" ? Kirigami.Theme.neutralTextColor
                                         : Kirigami.Theme.textColor
@@ -755,29 +756,43 @@ Item {
                 Layout.preferredHeight: Kirigami.Units.iconSizes.small
                 Layout.alignment: Qt.AlignTop
             }
-            TextEdit {
-                id: noticeText
-                // Links clickable (Remote Control's), the rest as plain text.
-                readonly property bool hasLink: /https?:\/\//.test(msg.text)
+            ColumnLayout {
+                spacing: 0
                 Layout.fillWidth: true
-                text: !hasLink ? msg.text
-                      : msg.text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
-                                .replace(/(https?:\/\/[^\s<]+)/g, "<a href=\"$1\">$1</a>").replace(/\n/g, "<br>")
-                textFormat: hasLink ? TextEdit.RichText : TextEdit.PlainText
-                wrapMode: TextEdit.Wrap
-                readOnly: true
-                selectByMouse: true
-                color: parent.tone
-                opacity: msg.severity === "info" ? 0.75 : 1
-                selectionColor: Kirigami.Theme.highlightColor
-                selectedTextColor: Kirigami.Theme.highlightedTextColor
-                font: Kirigami.Theme.defaultFont
-                onLinkActivated: link => msg.handleLink(link)
-                CopyMenu {
-                    whole: msg.text
+
+                TextEdit {
+                    id: noticeText
+                    // Links clickable (Remote Control's), the rest as plain text.
+                    readonly property bool hasLink: /https?:\/\//.test(msg.text)
+                    Layout.fillWidth: true
+                    text: !hasLink ? msg.text
+                          : msg.text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+                                    .replace(/(https?:\/\/[^\s<]+)/g, "<a href=\"$1\">$1</a>").replace(/\n/g, "<br>")
+                    textFormat: hasLink ? TextEdit.RichText : TextEdit.PlainText
+                    wrapMode: TextEdit.Wrap
+                    readOnly: true
+                    selectByMouse: true
+                    color: noticeRow.tone
+                    opacity: msg.severity === "info" ? 0.75 : 1
+                    selectionColor: Kirigami.Theme.highlightColor
+                    selectedTextColor: Kirigami.Theme.highlightedTextColor
+                    font: Kirigami.Theme.defaultFont
+                    onLinkActivated: link => msg.handleLink(link)
+                    CopyMenu {
+                        whole: msg.text
+                    }
+                    HoverHandler {
+                        cursorShape: noticeText.hoveredLink.length > 0 ? Qt.PointingHandCursor : Qt.IBeamCursor
+                    }
                 }
-                HoverHandler {
-                    cursorShape: noticeText.hoveredLink.length > 0 ? Qt.PointingHandCursor : Qt.IBeamCursor
+                // Not while the agent works: a new chat would stop it.
+                Kirigami.LinkButton {
+                    objectName: "newChatLink"
+                    visible: msg.outcome === "new-chat"
+                    enabled: visible && !!msg.session && !msg.session.busy
+                    opacity: enabled ? 1 : 0.5
+                    text: i18n("Start a new chat")
+                    onClicked: msg.session.newSession()
                 }
             }
         }

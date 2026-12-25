@@ -82,7 +82,8 @@ public:
     // A picture in the user's message (from a phone, or a replay): an
     // attachment of that message, as the window's own attachments show.
     void appendUserImage(const QString &path, bool remote = false, const QString &messageId = QString());
-    void appendNotice(const QString &severity, const QString &text);
+    // `action`: what a link under it does, "new-chat" (starts one) or none.
+    void appendNotice(const QString &severity, const QString &text, const QString &action = {});
     // What blast_radius found after a turn (src/agentblast.cpp), as a card:
     // `text` is the report, `findings` one map each (path, rel, line, name,
     // reason, how, key, notAProblem), `told` whether the agent was told, or

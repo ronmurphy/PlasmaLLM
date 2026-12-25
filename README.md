@@ -283,11 +283,11 @@ Run with `--help` for all options.
     global one and the repository's own (the whole name and each of its
     words of 3 letters or more, in any case; a word that's also an
     everyday word, like Rose or White, only as a name is written: Rose,
-    ROSE, not "a rose"). A compacted chat gets back its tab's last 3
-    entries (those this chat or an earlier one in the tab wrote, oldest
-    first), with another tab's newest when that's newer: into the running
-    turn when Claude compacted by itself in the middle of one, else with
-    its next message. A new chat gets its tab's last 3 entries and another
+    ROSE, not "a rose"). A compacted chat gets back the entries written
+    since it last got them (the newest 3 at most, oldest first; just the
+    newest when there are none since), with another tab's newest when that's
+    newer: into the running turn when Claude compacted by itself in the
+    middle of one, else with its next message. A new chat gets its tab's last 3 entries and another
     tab's newest with the recap, also for agents that keep no transcript. So agents use it rather than a notes file nobody
     reads back, the 80% warnings ask for an entry with `journal_write`,
     and a turn that ends without one after the context's warning gets one
@@ -317,7 +317,8 @@ Run with `--help` for all options.
     characters and the ticked ones under 8,000 (about 2,000 tokens with
     each hand-back); an unticked one is kept but not sent. The app's
     `/compact` also asks the summary to keep every rule and decision you
-    gave, in your words.
+    gave, in your words, except those that come back by themselves (in
+    CLAUDE.md or a pinned note).
   - `context_check` and `week_check`: how full the chat is and how far from
     being compacted, and the Claude plan's use; the app also tells the
     agent at 80% (see The agent's own usage below).
@@ -558,6 +559,10 @@ Run with `--help` for all options.
   it keeps free). The default instructions ask for a short summary that
   keeps the last exchanges word for word, and tell the agent to look up
   what the summary left out with `chat_search` instead of guessing.
+  Claude Code also brings the texts of the skills a chat has used back
+  after every compaction, and only a new chat drops them: when they come
+  to about 10k tokens or more, the chat says so once, with a link that
+  starts a new chat.
 - **The prompt cache** (TASKLIST item 60): each message re-sends the whole
   chat, and Claude reads what's unchanged from Anthropic's cache at about
   a tenth of the price; the cache lasts an hour after the chat's last
@@ -1302,6 +1307,13 @@ mouse, and reads the clipboard; then it closes the only file open, and one
 of two, with the Viewer's ✕ (screenshots `copy-menu.png` and
 `copy-viewer.png`).
 
+`tests/skill_texts_test.py` tests the line about skill texts after a
+compaction in the real window, with transcripts written as Claude Code
+writes them: nothing under 10k tokens; then a line naming the skills, the
+biggest first (a subagent's left out); not again for the same ones, but
+again when they grow by 10k; its link starts a new chat, and is off while
+the agent works (screenshot `skill-texts.png`).
+
 `tests/history_test.py` tests shorter histories for phones on long saved
 chats of the mock: a device that doesn't ask gets the whole history as
 before; one asking for the last 10 messages gets whole turns, after the
@@ -1429,8 +1441,10 @@ taken out; `journal_read` (newest, by words, every project's); the 80%
 warning asks for `journal_write`, a turn without an entry gets one
 reminder, not two, before the app's own compaction and after a message
 typed during the turn; an entry clears it; a compacted chat gets its
-tab's last entries back (the newest 3 of 4, oldest first), into the
-running turn when Claude compacted by itself; a device's new chat asking
+entries since its last compaction back (the newest 3 of 4, oldest first;
+just the newest when there are none), into the running turn when Claude
+compacted by itself; a new chat gets its tab's last 3, and after its own
+compaction only what's new; a device's new chat asking
 for 2 of them (`journalEntries`) gets 2, then and after its compaction,
 and the chat says a device started it; a new chat in a git
 worktree starts with the journal's newest entry, from another tab (one
@@ -1670,6 +1684,7 @@ src/                       C++ QML plugin (io.github.plasmallm.backend); Qt only
   chatsearch.*             the agent's chat_search tool: Claude's transcript or the app's record of the chat
   journal.*                the project journal's files: one per day, keyed by the repository, read, searched, private details out
   promptcache.*            a Claude chat's prompt cache, from the end of its transcript: the last request's time, tokens and TTL
+  skilltexts.*             the skills whose texts Claude Code attached again after a compaction, from the end of its transcript
   codemap/                 the code map (code_map): the outline, imports, names called for you, the map; Qt Core only
   codemap/tests/           its tests (codemap_test), ported from Kognit
   lsp/                     language servers for go_to_definition, find_references and find_implementations; Qt Core and Network only (from Kognit)
@@ -1731,6 +1746,7 @@ tests/worktrees_test.py    headless test of the code tools following the agent i
 tests/agents_test.py       headless test of tabs with other agents, from a phone: the list, a new tab, show and close, a restart
 tests/welcome_test.py      headless test of the tour for an agent new to a project: once per agent and folder, the setting
 tests/copy_test.py         headless test of right-click → Copy in the chat and the Viewer, and closing its files
+tests/skill_texts_test.py  headless test of the line about skill texts after a compaction, and its link to a new chat
 tests/history_test.py      headless test of shorter histories for phones: last messages, earlier pages, the 4 MB cap, pacing
 tests/resume_test.py       headless test of opening a chat with session/resume, its history from Claude's transcript
 tests/compact_test.py      headless test of compacting earlier: the setting, compact_after_turn, chat_search, code_map, the header's point

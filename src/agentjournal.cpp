@@ -126,6 +126,9 @@ void AgentSession::journalTool(int callId, const QString &tool, const QJsonObjec
             return;
         }
         m_journalDue = false;
+        if (const int since = journalSince(); since >= 0) {
+            setJournalSince(since + 1);
+        }
         Journal::record(cwd); // its folder, for a rewritten history
         Journal::Notifier::instance()->written();
         const QString path = FileUtils().displayPath(folder + u'/' + entry.day + u".md"_s);
@@ -190,8 +193,8 @@ bool AgentSession::remindJournal()
 
 namespace
 {
-// How many of its own entries go back to a tab's agent (TASKLIST item 60, the
-// user's call): enough for where it was and how it got there.
+// How many of its own entries go back to a tab's agent at most (TASKLIST item
+// 60, the user's call): enough for where it was and how it got there.
 constexpr int EntriesBack = 3;
 
 QString entryBody(const Journal::Entry &entry)
@@ -227,6 +230,21 @@ bool sameEntry(const Journal::Entry &a, const Journal::Entry &b)
 }
 }
 
+int AgentSession::journalSince() const
+{
+    // "<chat> <entries>": one value for each agent in the folder, so the file
+    // doesn't grow with every chat.
+    const QStringList saved = ChatMemory::folderValue(effectiveCwd(), u"journalSince:"_s + m_agentId).split(u' ');
+    return saved.size() == 2 && !m_sessionId.isEmpty() && saved.first() == m_sessionId ? saved.last().toInt() : -1;
+}
+
+void AgentSession::setJournalSince(int entries)
+{
+    if (!m_sessionId.isEmpty()) {
+        ChatMemory::setFolderValue(effectiveCwd(), u"journalSince:"_s + m_agentId, m_sessionId + u' ' + QString::number(entries));
+    }
+}
+
 QString AgentSession::journalForTab(bool forNewChat, int *count, QString *newest)
 {
     const QString folder = Journal::folderFor(effectiveCwd());
@@ -234,9 +252,16 @@ QString AgentSession::journalForTab(bool forNewChat, int *count, QString *newest
     // tab wrote (a tab keeps its name and agent).
     const QString source = u"tab %1 · %2"_s.arg(journalTab(), agentName());
     const QString chatId = m_sessionId;
-    // Fewer for a chat a device asked that of (companion protocol 32).
+    // A chat a device asked a number for gets that many each time (companion
+    // protocol 32).
     const int asked = chatId.isEmpty() ? 0 : ChatMemory::folderValue(effectiveCwd(), u"journalEntries:"_s + chatId).toInt();
-    const int wanted = asked >= 1 && asked < EntriesBack ? asked : EntriesBack;
+    int wanted = EntriesBack;
+    if (asked >= 1 && asked <= EntriesBack) {
+        wanted = asked;
+    } else if (const int since = journalSince(); !forNewChat && since >= 0) {
+        // What it was given before is in the summary by now.
+        wanted = qBound(1, since, EntriesBack);
+    }
     const QList<Journal::Entry> own = Journal::newest(folder, wanted, [&source, &chatId](const Journal::Entry &entry) {
         return entry.source == source || (!chatId.isEmpty() && entry.chatId == chatId);
     });
@@ -313,6 +338,7 @@ QString AgentSession::journalBack()
     if (body.isEmpty() && pinned.isEmpty()) {
         return {};
     }
+    setJournalSince(0);
     m_chat->appendNotice(u"info"_s, u"Gave the agent back %1, after the compaction."_s.arg(entriesGiven(count, newest, pins)));
     appendLog(u"Handed the chat %1 after a compaction"_s.arg(entriesGiven(count, newest, pins)));
     QStringList parts;
@@ -372,6 +398,7 @@ void AgentSession::steerJournalBack()
                 return;
             }
             m_journalBackDue = false;
+            setJournalSince(0);
             m_chat->appendNotice(u"info"_s, u"Gave the agent back %1, after it compacted the chat."_s.arg(entriesGiven(count, newest, pins)));
             appendLog(u"Handed the chat %1 during the turn it compacted in"_s.arg(entriesGiven(count, newest, pins)));
             showSteeredMessage(sessionId, text);

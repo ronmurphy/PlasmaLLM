@@ -315,8 +315,35 @@ def blank_png(width, height):
     return base64.b64encode(png).decode()
 
 
+# MOCK_COMPACT_SKILLS: the skills whose texts Claude attaches again after each
+# compaction, as JSON: for each compaction in turn a list of [name, characters].
+COMPACT_SKILLS = json.loads(os.environ.get("MOCK_COMPACT_SKILLS", "[]"))
+
+
+def write_down_compaction(sid):
+    """The compaction in the chat's transcript, as Claude Code writes it, with the skills' texts."""
+    skills = [{"name": name, "path": "bundled:" + name, "content": "x" * size} for name, size in COMPACT_SKILLS.pop(0)]
+    folder = os.path.join(os.path.expanduser("~"), ".claude", "projects",
+                          re.sub(r"[^A-Za-z0-9]", "-", os.path.normpath(store["sessions"][sid]["cwd"])))
+    os.makedirs(folder, exist_ok=True)
+    line = {"isSidechain": False, "timestamp": now_iso(), "sessionId": sid}
+    lines = [dict(line, type="system", subtype="compact_boundary", content="Conversation compacted",
+                  compactMetadata={"trigger": "manual"}),
+             dict(line, type="user", isCompactSummary=True, message={"role": "user", "content": "A summary."})]
+    if skills:
+        lines.append(dict(line, type="attachment", attachment={"type": "invoked_skills", "skills": skills}))
+    # Neither counts: a subagent's skills, and a message that only names the record.
+    lines.append(dict(line, type="attachment", isSidechain=True,
+                      attachment={"type": "invoked_skills", "skills": [{"name": "subagent", "content": "x" * 90000}]}))
+    lines.append(dict(line, type="user", message={"role": "user", "content": [{"type": "text", "text": "what is \"invoked_skills\"?"}]}))
+    with open(os.path.join(folder, sid + ".jsonl"), "a") as f:
+        f.write("".join(json.dumps(entry, separators=(",", ":")) + "\n" for entry in lines))
+
+
 def compaction(sid, cid, trigger, pre, post):
     """Claude's compaction as a client without session.compaction sees it."""
+    if COMPACT_SKILLS:
+        write_down_compaction(sid)
     meta = {"claudeCode": {"toolName": "compact"}}
     update(sid, {"sessionUpdate": "tool_call", "toolCallId": cid, "title": "Compact conversation", "kind": "think",
                  "status": "in_progress", "_meta": meta})

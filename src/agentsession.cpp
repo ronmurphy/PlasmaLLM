@@ -37,6 +37,7 @@
 #include <QThreadPool>
 #include <QJsonDocument>
 #include <QLocale>
+#include "skilltexts.h"
 #include <QMetaMethod>
 #include <QPalette>
 #include <QBuffer>
@@ -59,8 +60,14 @@ using namespace Qt::StringLiterals;
 namespace
 {
 constexpr int ProtocolVersion = 1;
-// Added to the summary's instructions with every /compact the app sends.
-const QString KeepRulesLine = u"Keep every rule and decision the user gave, in their words."_s;
+// Added to the summary's instructions with every /compact the app sends. What
+// comes back by itself is left out, or each summary repeats it.
+const QString KeepRulesLine = u"Keep every rule and decision the user gave, in their words, except those in the instruction files "
+                              "loaded into every chat (like CLAUDE.md) or in the journal's pinned notes: those come back by "
+                              "themselves."_s;
+// Skill texts of this many tokens are worth a line after a compaction
+// (tellSkillTexts), and as many more are worth another.
+constexpr qint64 SkillTextsWorthTelling = 10000;
 constexpr int AuthRequiredCode = -32000;
 constexpr int ResourceNotFoundCode = -32002;
 constexpr int MethodNotFoundCode = -32601;
@@ -1331,6 +1338,7 @@ void AgentSession::resetSessionState()
     m_compacting = false;
     m_compactCommand = false;
     m_compactCardSeen = false;
+    m_skillTextsDue = {};
     m_compactBeforeTokens = 0;
     m_compactStartedAt = 0;
     m_compactPending.reset();
@@ -3900,6 +3908,11 @@ void AgentSession::applyToolCall(const QJsonObject &update, bool isNew)
                     m_instructionsBackDue = true;
                 }
                 compactionSeen(); // a switch the user approved, when this turn ends
+                // Once Claude Code has written it down; if it's later than
+                // that, when the turn ends (readPromptCache).
+                m_skillTextsDue = QDateTime::currentDateTime();
+                m_skillTextsOf = facts.value(u"postTokens").toInteger();
+                QTimer::singleShot(2000, this, &AgentSession::tellSkillTexts);
             }
             // Its last journal entry goes back into the running turn when it
             // compacted by itself, else with the next message. Once per card.
@@ -6453,6 +6466,39 @@ void AgentSession::readPromptCache()
     if (changed) {
         Q_EMIT promptCacheChanged();
     }
+    tellSkillTexts();
+}
+
+void AgentSession::tellSkillTexts()
+{
+    if (!m_skillTextsDue.isValid() || m_sessionId.isEmpty()) {
+        return;
+    }
+    const std::optional<SkillTexts::Attached> attached =
+        SkillTexts::fromTranscript(ClaudeSessions::projectDir(effectiveCwd()) + u'/' + m_sessionId + u".jsonl"_s);
+    if (!attached || attached->compacted < m_skillTextsDue.addSecs(-60)) {
+        return; // not written yet (an older compaction, or none)
+    }
+    m_skillTextsDue = {};
+    // What this chat was told of last: "<chat> <tokens>", one for each agent
+    // in the folder (as journalSince).
+    const QString key = u"skillTextsTold:"_s + m_agentId;
+    const QStringList saved = ChatMemory::folderValue(effectiveCwd(), key).split(u' ');
+    const qint64 told = saved.size() == 2 && saved.first() == m_sessionId ? saved.last().toLongLong() : 0;
+    if (attached->tokens < told + SkillTextsWorthTelling) {
+        return;
+    }
+    ChatMemory::setFolderValue(effectiveCwd(), key, m_sessionId + u' ' + QString::number(attached->tokens));
+    // The skills' count is an estimate, so it can come out above the chat's own.
+    const QString share = attached->tokens < m_skillTextsOf
+        ? u"About %1 of these %2 tokens are"_s.arg(tokensText(attached->tokens), tokensText(m_skillTextsOf))
+        : u"About %1 tokens of this chat are"_s.arg(tokensText(attached->tokens));
+    m_chat->appendNotice(u"info"_s,
+                         share + u" the texts of skills used earlier (%1). Claude brings them back at every compaction. A new chat "
+                                 "starts without them%2."_s.arg(attached->names.join(u", "_s),
+                                                                m_tellLastChat ? u" and gets the journal"_s : QString()),
+                         u"new-chat"_s);
+    appendLog(u"Skill texts came back with the compaction: about %1 tokens (%2)"_s.arg(attached->tokens).arg(attached->names.join(u", "_s)));
 }
 
 bool AgentSession::wakeKeepsChat()
@@ -6584,6 +6630,9 @@ QString AgentSession::lastChatRecap()
     int ownEntries = 0;
     QString newestEntry;
     const QString journal = journalForTab(true, &ownEntries, &newestEntry);
+    if (ownEntries > 0) {
+        setJournalSince(0); // given back here; its first compaction needn't repeat them
+    }
     // The project's ticked pinned notes (item 64), first: they hold for every chat.
     int pins = 0;
     const QString pinned = pinnedForChat(&pins);

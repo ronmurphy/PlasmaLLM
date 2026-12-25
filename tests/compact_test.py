@@ -37,7 +37,9 @@ from phone_test import OWN_PHONE, Phone, check, wait_for_log  # noqa: E402
 pt.PORT = PORT = int(os.environ.get("COMPACT_TEST_PORT", "18778"))
 MOCK = f"{sys.executable} {os.path.join(pt.ROOT, 'tests', 'mock_agent.py')}"
 INSTRUCTIONS = "Write the older part of this chat as a short list"  # the default's start
-KEEP_RULES = "Keep every rule and decision the user gave, in their words."  # added to every /compact with instructions
+# Added to every /compact with instructions.
+KEEP_RULES = ("Keep every rule and decision the user gave, in their words, except those in the instruction files loaded into every chat "
+              "(like CLAUDE.md) or in the journal's pinned notes: those come back by themselves.")
 SUMMARY = "This session is being continued from a previous conversation"
 
 

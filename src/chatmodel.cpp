@@ -286,12 +286,13 @@ void ChatModel::appendUserImage(const QString &path, bool remote, const QString 
     append(std::move(item));
 }
 
-void ChatModel::appendNotice(const QString &severity, const QString &text)
+void ChatModel::appendNotice(const QString &severity, const QString &text, const QString &action)
 {
     Item item;
     item.kind = u"notice"_s;
     item.severity = severity;
     item.text = text;
+    item.outcome = action;
     append(std::move(item));
 }
 

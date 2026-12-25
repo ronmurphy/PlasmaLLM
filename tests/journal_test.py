@@ -291,8 +291,9 @@ def first_run(stage, alpha, log):
     given_back = len([t for t in user_texts(stage, sid) if BACK in t])
     prompt(phone, sid, "busy 2\nautocompact")
     steered = [t for t in user_texts(stage, sid) if t.startswith(STEERED_BACK)]
-    check(len(steered) == 1 and "Second entry: the reminder works." in steered[0] and "not the user's message" in steered[0],
-          "its newest entry, steered in while the turn runs", steered)
+    check(len(steered) == 1 and "Second entry: the reminder works." in steered[0] and "not the user's message" in steered[0]
+          and "Done: the journal's store." not in steered[0],
+          "the one written since the last compaction, steered in while the turn runs", steered)
     check("Steered: " + STEERED_BACK in phone.texts("agent_message_chunk"), "the agent got it in that turn",
           phone.texts("agent_message_chunk")[-300:])
     check("after it compacted the chat." in transcript(log), "the chat says so", transcript(log)[-600:])
@@ -300,18 +301,41 @@ def first_run(stage, alpha, log):
     check(len([t for t in user_texts(stage, sid) if BACK in t]) == given_back, "and not again with the next message",
           [t[:80] for t in user_texts(stage, sid) if BACK in t])
 
-    print("This tab's last 3 entries come back, oldest first")
+    print("Those written since the last compaction come back, oldest first, 3 at most")
+    prompt(phone, sid, "tool journal_write " + json.dumps({"text": "Extra entry A: too old to come back."}))
+    prompt(phone, sid, "tool journal_write " + json.dumps({"text": "Extra entry B: the oldest of three."}))
     prompt(phone, sid, "tool journal_write " + json.dumps({"text": "Third entry: the cache badge."}))
     prompt(phone, sid, "tool journal_write " + json.dumps({"text": "Fourth entry: the cold timer."}))
     prompt(phone, sid, "context 300000")
     prompt(phone, sid, "context 1000")
     back = [t for t in user_texts(stage, sid) if BACK in t]
     last = back[-1] if back else ""
-    check(0 <= last.find("Second entry") < last.find("Third entry") < last.find("Fourth entry")
-          and "Done: the journal's store." not in last and last.count("(this chat)") == 3,
-          "the newest 3 of its 4, each marked as this chat's", last)
+    check(0 <= last.find("Extra entry B") < last.find("Third entry") < last.find("Fourth entry")
+          and "Extra entry A" not in last and "Second entry" not in last and last.count("(this chat)") == 3,
+          "the newest 3 of the 4 since, each marked as this chat's", last)
     check("Gave the agent back its last 3 journal entries (the newest from " in transcript(log), "the chat says so",
           transcript(log)[-600:])
+    given_back = len(back)
+    prompt(phone, sid, "context 300000")
+    prompt(phone, sid, "context 1000")
+    back = [t for t in user_texts(stage, sid) if BACK in t]
+    last = back[-1] if back else ""
+    check(len(back) == given_back + 1 and "Fourth entry" in last and last.count("(this chat)") == 1,
+          "compacted again with none written since: just the newest", last)
+
+    print("A new chat gets the tab's last 3, and after its compaction only what's new")
+    usual = phone.request("session/new", {"cwd": alpha, "mcpServers": []})["sessionId"]
+    prompt(phone, usual, "context 1000")
+    recap = [t for t in user_texts(stage, usual) if NEW_CHAT in t]
+    first = recap[0] if recap else ""
+    check(len(recap) == 1 and 0 <= first.find("Extra entry B") < first.find("Third entry") < first.find("Fourth entry"),
+          "the last 3 with its first message", first[:500])
+    prompt(phone, usual, "context 300000")
+    prompt(phone, usual, "context 1000")
+    back = [t for t in user_texts(stage, usual) if BACK in t]
+    last = back[-1] if back else ""
+    check(len(back) == 1 and "Fourth entry" in last and "Third entry" not in last,
+          "after its compaction, just the newest: it had the others", last[:500])
 
     print("A device's new chat asks for 2 of them (journalEntries, protocol 32)")
     fresh = phone.request("session/new", {"cwd": alpha, "mcpServers": [], "_meta": {"plasmallm": {"journalEntries": 2}}})["sessionId"]
@@ -327,7 +351,8 @@ def first_run(stage, alpha, log):
     prompt(phone, fresh, "context 1000")
     back = [t for t in user_texts(stage, fresh) if BACK in t]
     last = back[-1] if back else ""
-    check("Third entry" in last and "Fourth entry" in last and "Second entry" not in last, "and 2 again after its compaction", last[:500])
+    check("Third entry" in last and "Fourth entry" in last and "Second entry" not in last, "and 2 again after its compaction, as the device asked",
+          last[:500])
     pins_run(stage, alpha, phone, sid, fresh, log)
     return sid
 
@@ -359,8 +384,9 @@ def pins_run(stage, alpha, phone, sid, fresh, log):
     print("The ticked ones come back after a compaction, with the entries")
     prompt(phone, fresh, "context 300000")
     sent = compacts(stage)
-    check(sent and sent[-1].endswith("Keep every rule and decision the user gave, in their words."),
-          "the app's /compact asks to keep the user's rules in their words", sent[-1:])
+    check(sent and "Keep every rule and decision the user gave, in their words, except those in the instruction files" in sent[-1]
+          and sent[-1].endswith("or in the journal's pinned notes: those come back by themselves."),
+          "the app's /compact asks to keep the user's rules in their words, but not the pinned ones again", sent[-1:])
     prompt(phone, fresh, "context 1000")
     back = [t for t in user_texts(stage, fresh) if BACK in t]
     last = back[-1] if back else ""

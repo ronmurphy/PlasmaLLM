@@ -24,6 +24,7 @@ target_sources(plasmallmbackend PRIVATE
     journal.cpp journal.h
     tokenlog.cpp tokenlog.h
     promptcache.cpp promptcache.h
+    skilltexts.cpp skilltexts.h
     agenttestwindow.cpp agenttestwindow.h
     chatmodel.cpp chatmodel.h
     filetreemodel.cpp filetreemodel.h

@@ -1342,7 +1342,9 @@ after which nothing would hand the journal back). Two keys in `session/new`'s
   "<device> started a new chat here. The last one is in History.", and drops
   the last chat's title. Nothing is deleted: the last chat stays in History,
   and the agent's process goes on (a new session, not a new agent).
-- **`journalEntries: N`** (1 to 3; anything else means the usual 3): how many
+- **`journalEntries: N`** (1 to 3; anything else means the usual: 3 with the
+  first message, and after a compaction those written since the last one, 3
+  at most, or just the newest when there are none): how many
   of this tab's own journal entries the new chat gets back, with its first
   message and after each of its compactions. Kept with the chat, so it
   holds after a restart too. What else the first message brings is as for

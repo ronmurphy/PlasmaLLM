@@ -1108,8 +1108,16 @@ private:
     bool remindJournal();
     // This tab's agent's last entries (oldest first), and another tab's newest
     // when newer (for a new chat: always); "" when there's nothing to give.
-    // `count`: its own entries; `newest`: the newest's day and time.
+    // After a compaction, only those written since the last hand-back, or just
+    // the newest. `count`: its own entries; `newest`: the newest's day and time.
     QString journalForTab(bool forNewChat, int *count = nullptr, QString *newest = nullptr);
+    // How many entries this chat wrote since it was last handed its own; -1
+    // when not known. Kept over a restart, for the folder's last such chat.
+    int journalSince() const;
+    void setJournalSince(int entries);
+    // After a compaction: a line in the chat when Claude brought many tokens
+    // of skill texts back, once a chat unless they grow as much again.
+    void tellSkillTexts();
     // The project's ticked pinned notes with a line saying what they are, or
     // ""; `count`: how many.
     QString pinnedForChat(int *count = nullptr);
@@ -1507,6 +1515,8 @@ private:
     bool m_compacting = false; // our /compact turn runs
     bool m_compactCommand = false; // any /compact turn (app's or user's) runs
     bool m_compactCardSeen = false; // the agent sent a compact tool call this turn
+    QDateTime m_skillTextsDue; // when a compaction ended whose skill texts weren't looked at yet
+    qint64 m_skillTextsOf = 0; // the chat's tokens after it
     qint64 m_compactBeforeTokens = 0; // context size before /compact started
     qint64 m_compactStartedAt = 0;
     // Set when /compact ends without a drop yet: some agents (Antigravity
