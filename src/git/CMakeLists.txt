@@ -1,6 +1,7 @@
 # Git, as the app needs it (docs/worktrees.md): a repository's worktrees,
-# and which one the agents' code tools read. Qt Core only. The start of the
-# app's git support, which the Versions view will build on.
+# and which one the agents' code tools read; and a copy of one commit, to test
+# it in (docs/run-tests.md). Qt Core only. The start of the app's git support,
+# which the Versions view will build on.
 #
 # It also builds on its own, for its tests (which need git):
 #   cmake -S src/git -B /tmp/git
@@ -21,6 +22,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
 endif()
 
 add_library(plasmallmgit STATIC
+    commitcopy.cpp commitcopy.h
     worktrees.cpp worktrees.h
 )
 target_include_directories(plasmallmgit PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
@@ -30,6 +32,7 @@ set_target_properties(plasmallmgit PROPERTIES POSITION_INDEPENDENT_CODE ON)
 # The code map's small test runner (check.h, main.cpp), shared.
 add_executable(git_test
     ../codemap/tests/main.cpp
+    tests/commitcopy_test.cpp
     tests/worktrees_test.cpp
 )
 target_include_directories(git_test PRIVATE ../codemap/tests)

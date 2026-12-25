@@ -67,6 +67,14 @@ struct Setup {
     // not failing tests.
     QString buildProgram;
     QStringList buildArguments;
+    // Run before the build, only when the app asks for it (in its copy of a
+    // commit, the first time and when the command or one of the
+    // `prepareWhen` files changed): what a fresh folder lacks, such as
+    // `cmake -B build`, `npm ci` or `uv sync`. Its failure is a failed
+    // prepare. The files are from the project's folder; the app hashes them.
+    QString prepareProgram;
+    QStringList prepareArguments;
+    QStringList prepareWhen;
     Reader results = Reader::Auto;
     // Where the runner writes JUnit XML, from the run's folder; read
     // through, only files written during the run.
@@ -97,7 +105,8 @@ constexpr int MostTimeout = 3600;
 QString problem(const Setup &setup);
 
 // The arguments for a run: all the tests, or the `names` (checked: letters,
-// digits and `_ . : / * -`, not starting with `-`). Empty, with `why` set,
+// digits and `_ . : / * - ^ $ | [ ]`, not starting with `-`; no shell sees
+// them, and `^$|` let a Go name be a pattern). Empty, with `why` set,
 // when they can't be run.
 std::optional<QStringList> argumentsFor(const Setup &setup, const QStringList &names, QString *why);
 
@@ -147,6 +156,7 @@ struct Result {
     bool timedOut = false;
     bool stopped = false;
     bool buildFailed = false;
+    bool prepareFailed = false;
     bool couldNotStart = false;
     QString error; // why it couldn't start, for the agent
     // The output's last lines, as a terminal would show them.
@@ -226,6 +236,70 @@ Result merged(const Result &last, const Result &now);
 QString report(const Result &now, const Result *last, const QStringList &changedFiles, const QString &logPath,
                const QDateTime &currentTime = QDateTime::currentDateTime());
 
+// ---- "Did I break it?" (docs/run-tests.md, slice 3) ----------------------
+
+// What a failing test was found to be, after running it again here and then
+// on a commit. The words say only what was seen.
+enum class Verdict {
+    // Failed twice here, passed on the commit.
+    Broken,
+    // Failed on the commit too (`thereToo` has how).
+    FailedThere,
+    // Passed the second time here; the commit wasn't asked. Never a pass.
+    NowAndThen,
+    // The commit's run lists its passes and hasn't this test: it's newer.
+    NotThere,
+    // The commit's copy couldn't be prepared, built or run, or skipped it.
+    CouldNotRun,
+    // A runner that lists no passes didn't name it failing on the commit:
+    // it passed there or isn't there. Probably the changes; less sure.
+    DidNotFailThere,
+};
+
+struct Judged {
+    Test test;
+    Verdict verdict = Verdict::Broken;
+    // What it rests on, in a few words, for the agent; may be empty.
+    QString why;
+    // The test as it failed on the commit, for FailedThere.
+    std::optional<Test> thereToo;
+};
+
+// The run on the commit's copy.
+struct Base {
+    QString commit;
+    // False when the copy couldn't be made at all (`whyNot` says why).
+    bool ran = false;
+    QString whyNot;
+    Result result;
+};
+
+// The verdict for each of `failing` (known to fail here), from `again`, the
+// same tests run a second time here, and `base`, the run on the commit
+// (which may be a whole run, holding more tests). For an exit-code-only
+// setup the whole command is the one test, and `failing` isn't needed.
+QList<Judged> judge(const QList<Test> &failing, const Result &again, const Base &base, const Setup &setup);
+
+// The agent's answer for those verdicts, grouped, with the files changed
+// since the commit.
+QString judgedReport(const QList<Judged> &judged, const Base &base, const QStringList &changedFiles);
+
+// The names to give the setup's runner (for `only`) to run these tests
+// again: a cargo test's path, pytest's node id, a Go pattern (`^TestX$`),
+// or the name as read for the other runners. A case that can't be named
+// (a pytest parameter with spaces, a Go subtest) gives its nearest outer
+// test; one with none is in `cannot`. `whole` when only a whole run will
+// do: an exit-code-only setup, or one with no arguments for named tests.
+struct Names {
+    QStringList names;
+    QList<Test> cannot;
+    bool whole = false;
+};
+Names namesFor(const Setup &setup, const QList<Test> &tests);
+
+// The one test an exit-code-only setup has: the whole command.
+Test wholeCommand(const Setup &setup);
+
 // One run: the build when the setup has one, then the tests, with the time
 // limit and a stop. No shell; the process gets a session of its own, so a
 // stop or the time limit ends the runner's children too.
@@ -239,8 +313,10 @@ public:
     // Where the whole output is written as it comes (optional).
     void setLogFile(const QString &path);
     // Starts the run, of all the tests or the named ones; false (with
-    // `why`) when the names can't be run or it's running already.
-    bool start(const QStringList &names = {}, QString *why = nullptr);
+    // `why`) when the names can't be run or it's running already. With
+    // `prepare`, the setup's prepare command runs first (when it has one);
+    // without, it never does, so it can't touch the user's own folder.
+    bool start(const QStringList &names = {}, QString *why = nullptr, bool prepare = false);
     void stop();
     bool running() const;
 
@@ -255,6 +331,7 @@ Q_SIGNALS:
     void finished(const TestRun::Result &result);
 
 private:
+    void startBuildOrTests();
     void startStep(const QString &program, const QStringList &arguments);
     void stepEnded(int exitCode, bool crashed);
     void finish();
@@ -269,7 +346,8 @@ private:
     QTimer *limit = nullptr;
     QTimer *hardStop = nullptr;
     QStringList testArguments;
-    bool building = false;
+    enum class Step { Prepare, Build, Tests };
+    Step step = Step::Tests;
     QByteArray output; // the tests' output, its last 8 MiB
     Result result;
     qint64 groupId = 0;

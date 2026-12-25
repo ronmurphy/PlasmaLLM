@@ -1,5 +1,7 @@
 #include "worktrees.h"
 
+#include "commitcopy.h"
+
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -195,7 +197,12 @@ QList<Worktree> worktrees(const QString &folder)
     if (git.exitStatus() != QProcess::NormalExit || git.exitCode() != 0) {
         return {};
     }
-    return parseWorktrees(git.readAllStandardOutput());
+    QList<Worktree> list = parseWorktrees(git.readAllStandardOutput());
+    // The app's own copies, to test a commit in: nobody works there.
+    list.removeIf([](const Worktree &worktree) {
+        return isCommitCopy(worktree.path);
+    });
+    return list;
 }
 
 QString shortPath(const QString &path)

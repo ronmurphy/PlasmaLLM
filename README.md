@@ -366,7 +366,11 @@ Run with `--help` for all options.
     then the failures with links to their lines. A long run goes on in the
     background, and the agent gets the result when it's done. The tabs take
     turns, so two test runs don't slow each other (or you) down. Settings →
-    Agents lists the commands you approved, each with Remove.
+    Agents lists the commands you approved, each with Remove. And "did I
+    break it?": the failing tests run again, then in a separate copy of an
+    older commit, so the agent knows which ones its changes broke, which
+    failed before, and which only fail now and then. Your files stay as
+    they are.
 - **Session controls** from the agent: mode (e.g. plan mode), model and other
   options (the model, effort and the like you pick, here or on a device,
   are kept per agent and project folder and set again on each new or
@@ -1084,9 +1088,10 @@ installed with the app; the window finds it next to its own program.
   chat's history, and their "Not a problem" counts as the window's
   (`src/phoneblast.cpp`, docs/companion-protocol.md).
 - **`run_tests`** (`only`: names of tests, `last`: the last result again,
-  `stop`, `worktree`) and **`test_setup`** (`command`, `only_arguments` with
-  `{names}` where the names go, `build`, `results`, `junit_folder`, `watch`,
-  `show`, `timeout`, `remove`): the project's tests, run without a shell and
+  `since`: a commit to compare the failures with, `stop`, `worktree`) and
+  **`test_setup`** (`command`, `only_arguments` with `{names}` where the names
+  go, `build`, `prepare` and `prepare_when` for `since`'s copy of a commit,
+  `folder`, `results`, `junit_folder`, `watch`, `show`, `timeout`, `remove`): the project's tests, run without a shell and
   read by `src/testrun/` (`docs/run-tests.md`). The app asks you itself
   before a new or changed command is set up, whatever the agent's mode and
   whatever it's always allowed; a change of how the output is read asks
@@ -1301,6 +1306,13 @@ other tab waiting its turn; the card's Stop, the agent's, a stopped turn and
 another chat opened; and Settings' list. `build/bin/testrun_test` (from
 `src/testrun/tests`, run by `run_all.py` as `testrun`) tests the running and
 the reading of each runner's output (from Kognit), without the app.
+
+`tests/since_test.py` tests "did I break it?" in the same way: failing tests
+run a second time, then in a copy of the commit, and each verdict on the
+card; an older commit, files edited in between, a Stop on the way; the
+prepare command run only in the copy and only when needed; a repository in a
+subfolder (`folder`) and its worktree; and the copy going with its command,
+or after four weeks unused.
 
 `tests/blast_phone_test.py` tests the card on devices (protocol 24), with
 stand-in phones: the card after the turn and before the message to the
@@ -1739,8 +1751,8 @@ src/                       C++ QML plugin (io.github.plasmallm.backend); Qt only
   testrun/tests/           its tests (testrun_test)
   agenttests.cpp           run_tests and test_setup in the app: the approval, the card, the answer and the result that comes later
   testqueue.*              the tabs' test runs taking turns, and what git says changed since the last one
-  testsetups.*             the approved test commands (test-setups.json), and each folder's last result and logs
-  git/                     git as the app needs it: a project's worktrees, and which one the code tools read; Qt Core only (from Kognit)
+  testsetups.*             the approved test commands (test-setups.json), and each folder's last result and logs, and the copy of a commit for `since`
+  git/                     git as the app needs it: a project's worktrees, which one the code tools read, and a copy of a commit to test in; Qt Core only (from Kognit)
   git/tests/               its tests (git_test), with real repositories
   agentblast.cpp           blast_radius in the app: the map at each turn's start, the check at its end, the card and "Not a problem", the agent's message and tool
   agentactivity.cpp        what each agent is doing, in one word, for the pixel people
@@ -1793,6 +1805,7 @@ tests/lsp_tools_test.py    headless test of go_to_definition, find_references an
 tests/diagnostic_log_test.py headless test of a chat's diagnostic log: the files, the summary, the agent told, a restart
 tests/build_number_test.py the build number and version: the script on throwaway repositories (bN, bN+, dev, 0.2.N, not rewritten), and --version
 tests/run_tests_test.py    headless test of run_tests and test_setup: the approval, results, late results, taking turns, stopping, the card
+tests/since_test.py        headless test of "did I break it?": run_tests with since, the copy of the commit, prepare, folder
 tests/worktrees_test.py    headless test of the code tools following the agent into a git worktree: the note, the argument, blast_radius
 tests/agents_test.py       headless test of tabs with other agents, from a phone: the list, a new tab, show and close, a restart
 tests/welcome_test.py      headless test of the tour for an agent new to a project: once per agent and folder, the setting

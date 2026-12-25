@@ -177,3 +177,44 @@ TEST(the_time_limit_and_a_stop_end_the_runners_children)
     CHECK(!st.crashed);
     CHECK(TestRun::report(st, nullptr, {}, {}).startsWith(u"Stopped after"_s));
 }
+
+TEST(the_prepare_command_runs_only_when_asked)
+{
+    QTemporaryDir dir;
+    TestRun::Setup s = sh(dir, u"test -f prepared && echo 'ok   prepared' || echo 'FAIL prepared'"_s);
+    s.prepareProgram = u"sh"_s;
+    s.prepareArguments = QStringList{script(dir, u"prepare.sh"_s, u"touch prepared"_s)};
+    s.buildProgram = u"sh"_s;
+    s.buildArguments = QStringList{script(dir, u"build.sh"_s, u"test -f prepared"_s)};
+    {
+        // Without it: never run, so the build finds nothing prepared.
+        TestRun::Run run(s, dir.path());
+        CHECK(run.start());
+        const Result r = waitFor(run);
+        CHECK(r.buildFailed);
+        CHECK(!r.prepareFailed);
+        CHECK(!QFile::exists(dir.filePath(u"prepared"_s)));
+    }
+    TestRun::Run run(s, dir.path());
+    CHECK(run.start({}, nullptr, true));
+    const Result r = waitFor(run);
+    CHECK(!r.buildFailed);
+    CHECK(r.passedWhole());
+    CHECK_EQ(r.passed, 1);
+}
+
+TEST(a_failed_prepare_stops_the_run)
+{
+    QTemporaryDir dir;
+    TestRun::Setup s = sh(dir, u"echo 'ok   a'"_s);
+    s.prepareProgram = u"sh"_s;
+    s.prepareArguments = QStringList{script(dir, u"prepare.sh"_s, u"echo 'npm ERR! no lockfile'; exit 3"_s)};
+    TestRun::Run run(s, dir.path());
+    CHECK(run.start({}, nullptr, true));
+    const Result r = waitFor(run);
+    CHECK(r.prepareFailed);
+    CHECK(!r.buildFailed);
+    CHECK_EQ(r.exitCode, 3);
+    CHECK(r.tail.contains(u"npm ERR! no lockfile"_s));
+    CHECK_EQ(r.passed, 0);
+}

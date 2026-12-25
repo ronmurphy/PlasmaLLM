@@ -235,7 +235,9 @@ Kirigami.ScrollablePage {
                         QQC2.Label {
                             Layout.fillWidth: true
                             elide: Text.ElideMiddle
+                            // Its copy of an older commit goes with Remove, or after four weeks unused.
                             text: FileUtils.displayPath(setupRow.modelData.folder)
+                                + (setupRow.modelData.copySize ? i18n(" · copy of an older version: %1", setupRow.modelData.copySize) : "")
                             font: Kirigami.Theme.smallFont
                             opacity: 0.7
                         }

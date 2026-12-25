@@ -281,36 +281,36 @@ STEPS = f"""
 """
 
 
-def main():
-    work = tempfile.mkdtemp(prefix="plasmallm-runtests-")
-    print(f"working in {work}")
-    tabs = []
-    for name in ("alpha", "beta"):
-        folder = os.path.join(work, name)
-        os.makedirs(folder)
-        for path, text in {"suite.py": RUNNER, "app.py": "x = 1\n", "results.txt": "one|ok\n"}.items():
-            with open(os.path.join(folder, path), "w") as f:
-                f.write(text)
-        git = ["git", "-C", folder, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false"]
-        subprocess.run(["git", "init", "-q", folder], check=True)
-        subprocess.run(git + ["add", "."], check=True)
-        subprocess.run(git + ["commit", "-q", "-m", "start"], check=True)
-        tabs.append({"folder": folder})
+def project(folder, files):
+    """A git repository with these files, committed; how to run git in it."""
+    os.makedirs(folder)
+    for path, text in files.items():
+        with open(os.path.join(folder, path), "w") as f:
+            f.write(text)
+    git = ["git", "-C", folder, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false"]
+    subprocess.run(["git", "init", "-q", folder], check=True)
+    subprocess.run(git + ["add", "."], check=True)
+    subprocess.run(git + ["commit", "-q", "-m", "start"], check=True)
+    return git
+
+
+def window(work, folders, steps, checks, **environment):
+    """Runs the window with a tab for each folder through the steps, then the
+    checks of what the tabs' chats say. Shared with since_test.py."""
     config = os.path.join(work, "preview.conf")
     with open(config, "w") as f:
         f.write("[%General]\nautoStart=true\nnotifyOnPermission=false\nnotifyOnFinish=false\nblastRadius=off\n"
-                f"\n[Window]\ncurrentTab=0\ntabs={json.dumps(json.dumps(tabs))}\n")
+                f"\n[Window]\ncurrentTab=0\ntabs={json.dumps(json.dumps([{'folder': folder} for folder in folders]))}\n")
     env = dict(os.environ, HOME=work, XDG_DATA_HOME=os.path.join(work, "data"), XDG_CONFIG_HOME=os.path.join(work, "config"),
                XDG_CACHE_HOME=os.path.join(work, "cache"), MOCK_ACP_STORE=os.path.join(work, "store.json"),
-               CLAUDE_CONFIG_DIR=os.path.join(work, "claude"), TMPDIR=work, PLASMALLM_TESTS_ANSWER_MS="700",
+               CLAUDE_CONFIG_DIR=os.path.join(work, "claude"), TMPDIR=work,
                MOCK_ASK_APP_TOOLS="1",  # as Claude in Manual mode: the app answers for its own tools
-
                PLASMALLM_TMUX_COMMAND=f"{sys.executable} {os.path.join(ROOT, 'tests', 'fake_tmux.py')}",
                PLASMALLM_TAILSCALE_COMMAND=f"{sys.executable} {os.path.join(ROOT, 'tests', 'fake_tailscale.py')}",
-               QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software", QT_FORCE_STDERR_LOGGING="1")
+               QT_QPA_PLATFORM="offscreen", QT_QUICK_BACKEND="software", QT_FORCE_STDERR_LOGGING="1", **environment)
     harness = os.path.join(work, "harness.qml")
     with open(harness, "w") as f:
-        f.write(HARNESS.replace("@STEPS@", STEPS).replace("@ROOT@", ROOT).replace("@WORK@", work))
+        f.write(HARNESS.replace("@STEPS@", steps).replace("@ROOT@", ROOT).replace("@WORK@", work))
     log = os.path.join(work, "window.log")
     with open(log, "w") as out:
         code = subprocess.run(["timeout", "90", pt.PREVIEW, "--config", config, "--verbose",
@@ -325,8 +325,7 @@ def main():
             check(how == "ok", what)
         check(not errors, "no QML errors or timeouts", errors[:5])
         check(code == 0, "the window ended normally", code)
-        alpha, beta = json.loads(re.search(r"TRANSCRIPT (.*)", text).group(1))
-        checks(work, alpha, beta)
+        checks(work, *json.loads(re.search(r"TRANSCRIPT (.*)", text).group(1)))
     except AssertionError as e:
         print(f"FAILED after {pt.passed} checks: {e}\nThe run is kept in {work}")
         sys.exit(1)
@@ -335,6 +334,15 @@ def main():
     else:
         shutil.rmtree(work, ignore_errors=True)
     print(f"All {pt.passed} checks passed.")
+
+
+def main():
+    work = tempfile.mkdtemp(prefix="plasmallm-runtests-")
+    print(f"working in {work}")
+    folders = [os.path.join(work, name) for name in ("alpha", "beta")]
+    for folder in folders:
+        project(folder, {"suite.py": RUNNER, "app.py": "x = 1\n", "results.txt": "one|ok\n"})
+    window(work, folders, STEPS, checks, PLASMALLM_TESTS_ANSWER_MS="700")
 
 
 def checks(work, alpha, beta):

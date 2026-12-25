@@ -21,7 +21,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
 endif()
 
 add_library(plasmallmtestrun STATIC
-    testrun.h testrun.cpp readers.cpp run.cpp
+    testrun.h testrun.cpp readers.cpp run.cpp judge.cpp
 )
 target_include_directories(plasmallmtestrun PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(plasmallmtestrun PUBLIC Qt6::Core)
@@ -34,6 +34,7 @@ add_executable(testrun_test
     tests/readers_test.cpp
     tests/testrun_test.cpp
     tests/run_test.cpp
+    tests/judge_test.cpp
 )
 target_include_directories(testrun_test PRIVATE ../codemap/tests)
 target_link_libraries(testrun_test PRIVATE plasmallmtestrun)

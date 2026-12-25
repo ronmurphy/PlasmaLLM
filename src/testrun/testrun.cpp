@@ -164,6 +164,13 @@ QJsonObject Setup::toJson() const
         o.insert(u"buildProgram"_s, buildProgram);
         o.insert(u"buildArguments"_s, toArray(buildArguments));
     }
+    if (!prepareProgram.isEmpty()) {
+        o.insert(u"prepareProgram"_s, prepareProgram);
+        o.insert(u"prepareArguments"_s, toArray(prepareArguments));
+    }
+    if (!prepareWhen.isEmpty()) {
+        o.insert(u"prepareWhen"_s, toArray(prepareWhen));
+    }
     if (!junitFolder.isEmpty()) {
         o.insert(u"junitFolder"_s, junitFolder);
     }
@@ -184,6 +191,9 @@ Setup Setup::fromJson(const QJsonObject &json)
     s.onlyArguments = fromArray(json.value(u"onlyArguments"_s));
     s.buildProgram = json.value(u"buildProgram"_s).toString();
     s.buildArguments = fromArray(json.value(u"buildArguments"_s));
+    s.prepareProgram = json.value(u"prepareProgram"_s).toString();
+    s.prepareArguments = fromArray(json.value(u"prepareArguments"_s));
+    s.prepareWhen = fromArray(json.value(u"prepareWhen"_s));
     s.results = readerNamed(json.value(u"results"_s).toString()).value_or(Reader::Auto);
     s.junitFolder = json.value(u"junitFolder"_s).toString();
     s.watch = fromArray(json.value(u"watch"_s));
@@ -195,7 +205,8 @@ Setup Setup::fromJson(const QJsonObject &json)
 bool Setup::operator==(const Setup &o) const
 {
     return program == o.program && arguments == o.arguments && onlyArguments == o.onlyArguments && buildProgram == o.buildProgram
-        && buildArguments == o.buildArguments && results == o.results && junitFolder == o.junitFolder && watch == o.watch && show == o.show
+        && buildArguments == o.buildArguments && prepareProgram == o.prepareProgram && prepareArguments == o.prepareArguments
+        && prepareWhen == o.prepareWhen && results == o.results && junitFolder == o.junitFolder && watch == o.watch && show == o.show
         && timeoutSeconds == o.timeoutSeconds;
 }
 
@@ -267,8 +278,11 @@ QString problem(const Setup &s)
     if (s.buildProgram.trimmed().isEmpty() && !s.buildArguments.isEmpty()) {
         return u"The setup has build arguments but no build program."_s;
     }
+    if (s.prepareProgram.trimmed().isEmpty() && !s.prepareArguments.isEmpty()) {
+        return u"The setup has prepare arguments but no prepare program."_s;
+    }
     if (runsACommandLine(s.program, s.arguments) || runsACommandLine(s.program, s.onlyArguments)
-        || runsACommandLine(s.buildProgram, s.buildArguments)) {
+        || runsACommandLine(s.buildProgram, s.buildArguments) || runsACommandLine(s.prepareProgram, s.prepareArguments)) {
         return u"The setup runs a shell on a command line; name the program and its arguments, or a script in the project, instead."_s;
     }
     if (s.timeoutSeconds < 1 || s.timeoutSeconds > MostTimeout) {
@@ -282,6 +296,11 @@ QString problem(const Setup &s)
     }
     if (s.junitFolder.startsWith(u'/') || s.junitFolder.split(u'/').contains(u".."_s)) {
         return u"The JUnit folder must be inside the project, written from its folder."_s;
+    }
+    for (const QString &f : s.prepareWhen) {
+        if (f.isEmpty() || f.startsWith(u'/') || f.split(u'/').contains(u".."_s)) {
+            return u"The files the prepare command depends on must be inside the project, written from its folder (`%1` isn't)."_s.arg(f);
+        }
     }
     for (const QStringList *list : {&s.watch, &s.show}) {
         for (const QString &p : *list) {
@@ -308,10 +327,10 @@ std::optional<QStringList> argumentsFor(const Setup &setup, const QStringList &n
     if (setup.onlyArguments.isEmpty()) {
         return refuse(u"This project's setup has no way to run named tests: run them all, or ask for a setup with arguments for named tests."_s);
     }
-    static const QRegularExpression allowed(u"^[A-Za-z0-9_.:/*-]+$"_s);
+    static const QRegularExpression allowed(u"^[A-Za-z0-9_.:/*^$|\\[\\]-]+$"_s);
     for (const QString &n : names) {
         if (n.startsWith(u'-') || !allowed.match(n).hasMatch()) {
-            return refuse(u"`%1` can't be a test's name here: letters, digits and _ . : / * - only, not starting with -."_s.arg(n));
+            return refuse(u"`%1` can't be a test's name here: letters, digits and _ . : / * - ^ $ | [ ] only, not starting with -."_s.arg(n));
         }
     }
     QStringList out;
@@ -343,7 +362,7 @@ QDebug operator<<(QDebug debug, const Test &t)
 
 bool Result::passedWhole() const
 {
-    return readable && !couldNotStart && !buildFailed && !timedOut && !stopped && !crashed && exitCode == 0 && failed == 0 && notes.isEmpty()
+    return readable && !couldNotStart && !buildFailed && !prepareFailed && !timedOut && !stopped && !crashed && exitCode == 0 && failed == 0 && notes.isEmpty()
         && passed + skipped > 0;
 }
 
@@ -401,6 +420,7 @@ QJsonObject Result::toJson() const
         {u"timedOut"_s, timedOut},
         {u"stopped"_s, stopped},
         {u"buildFailed"_s, buildFailed},
+        {u"prepareFailed"_s, prepareFailed},
         {u"couldNotStart"_s, couldNotStart},
         {u"error"_s, error},
         {u"tail"_s, tail},
@@ -438,6 +458,7 @@ Result Result::fromJson(const QJsonObject &json)
     r.timedOut = json.value(u"timedOut"_s).toBool();
     r.stopped = json.value(u"stopped"_s).toBool();
     r.buildFailed = json.value(u"buildFailed"_s).toBool();
+    r.prepareFailed = json.value(u"prepareFailed"_s).toBool();
     r.couldNotStart = json.value(u"couldNotStart"_s).toBool();
     r.error = json.value(u"error"_s).toString();
     r.tail = json.value(u"tail"_s).toString();
@@ -473,7 +494,7 @@ Comparison compare(const Result &last, const Result &now)
         }
     }
     // A run that didn't get to its tests says nothing about them.
-    const bool ranWhole = now.names.isEmpty() && now.readable && !now.buildFailed && !now.couldNotStart && !now.timedOut && !now.stopped;
+    const bool ranWhole = now.names.isEmpty() && now.readable && !now.buildFailed && !now.prepareFailed && !now.couldNotStart && !now.timedOut && !now.stopped;
     for (const Test &t : last.tests) {
         if (t.status != Test::Status::Failed) {
             continue;
@@ -540,6 +561,14 @@ QString report(const Result &now, const Result *last, const QStringList &changed
     qsizetype tailLines = ClosingLines;
     if (now.couldNotStart) {
         out.append(u"The tests couldn't start: "_s + now.error);
+        return out.join(u'\n');
+    }
+    if (now.prepareFailed) {
+        out.append(u"The prepare command failed (exit %1), so nothing was built and no tests ran%2. Its last lines:"_s.arg(now.exitCode).arg(only));
+        out.append(lastLines(now.tail, 20));
+        if (!logPath.isEmpty()) {
+            out.append(u"Full output: "_s + logPath);
+        }
         return out.join(u'\n');
     }
     if (now.buildFailed) {

@@ -15,11 +15,13 @@
 //   repository share one.
 // - each folder's last result and its runs' whole output, in
 //   ~/.cache/plasmallm/tests/. A worktree has its own, as its code differs.
+// - for "did I break it?", a copy of the project at a commit, beside the
+//   results of the repository's main folder. One for all its worktrees.
 class TestSetups : public QObject
 {
     Q_OBJECT
     QML_ELEMENT
-    // [{key, folder, command}] of every project, for Settings > Agents.
+    // [{key, folder, command, all, copySize}] of every project, for Settings > Agents.
     Q_PROPERTY(QVariantList setups READ setups NOTIFY changed)
 
 public:
@@ -29,6 +31,10 @@ public:
     // What a folder's setup is kept under: the folder itself, or in a
     // worktree the same place in the repository's main one. No git is run.
     static QString keyFor(const QString &folder);
+    // The folder a tab's tests run from: its own, or the one inside it that
+    // a command is set up for (a project whose repository is in a subfolder).
+    // Empty, with why, when several are.
+    static QString baseFor(const QString &tabFolder, QString *why = nullptr);
     static std::optional<TestRun::Setup> setupFor(const QString &folder);
     static void approve(const QString &folder, const TestRun::Setup &setup);
     static bool forget(const QString &folder);
@@ -54,6 +60,27 @@ public:
     static void setLast(const QString &folder, const Last &last);
     // A new file for a run's output; the folder's oldest ones go.
     static QString newLog(const QString &folder);
+
+    // The copy of a commit (Git::copyAt) that this folder's project is
+    // tested in: its top folder, and the project's folder inside it.
+    struct Copy {
+        QString top;
+        QString folder;
+    };
+    static Copy copyFor(const QString &folder);
+    // Why the setup's commands wouldn't test the copy; empty when they do.
+    static QString whyNotInCopy(const QString &folder, const TestRun::Setup &setup);
+    // Has the copy hold `commit`. Waits for git: off the window's thread.
+    struct CopyMade {
+        QString error;
+        bool fresh = false; // made now, so its first build is a whole one
+        bool prepare = false; // the setup's prepare command must run
+    };
+    static CopyMade makeCopy(const QString &folder, const QString &commit, const TestRun::Setup &setup);
+    // A run there has ended: whether what `prepare` asked for was done.
+    static void copyUsed(const QString &folder, bool prepared);
+    // Removes the copies nobody used for four weeks. Returns at once.
+    static void sweepCopies();
 
     QVariantList setups() const;
     Q_INVOKABLE void remove(const QString &key);

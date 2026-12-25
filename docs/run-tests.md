@@ -91,6 +91,10 @@ is told so.
   inside a longer one (`--tests={names}`), that argument is repeated.
 - `build`: optional, run first; its errors are reported as a failed
   build, not as failed tests.
+- `prepare`, `prepare_when`: for `since` (below), what a new copy of a commit
+  needs before its build, and the files whose change makes it run again.
+- `folder`: a folder inside the project to run in, when its repository is
+  there; that repository's worktrees then share the command.
 - `results`: how to read them (below).
 - `watch`, `show`: lines of the output that always mean a problem, and
   lines to show after every run (from Kognit).
@@ -132,8 +136,8 @@ this), so a `watch` line makes the run a failed one.
   path (`Git::worktrees`). The run itself is in the agent's own folder.
 - **No shell.** The program and its arguments are passed as they are, and a
   setup that names a shell with a command line (`sh -c …`) is refused.
-  A name in `only` may hold letters, digits and `_ . : / * -`, and may not
-  start with `-`.
+  A name in `only` may hold letters, digits and `_ . : / * - ^ $ | [ ]`, and
+  may not start with `-`.
 - **The user's phone and tablet are never a test target.** Tests that need
   a device stay with the agent and its emulator.
 
@@ -169,6 +173,7 @@ this), so a `watch` line makes the run a failed one.
   isn't seen).
 - `src/agenttests.cpp`: the two tools, the app's question, the card
   (`TestsCard.qml`) and the result that comes later.
+- `tests/since_test.py`: `since`, `prepare` and `folder`, in the same way.
 - `tests/run_tests_test.py`: all of it in the real window, with a small
   script as the test runner.
 
@@ -188,23 +193,96 @@ this), so a `watch` line makes the run a failed one.
      time", each place a link to its line, and a last line for what was
      fixed or skipped.
    - **All passed:** one line, opened by a click.
-3. **"Did I break it?"** for certain: run only the failing tests again on
-   the last commit, in a worktree of its own. And a failing
-   test run a second time, to say "fails now and then"; never counted as
-   a pass.
-   With the same worktree, **"does the new test fail without the change?"**
-   (from Kognit's idea of breaking code on purpose): the changed tests run
-   on the last commit's code. One that passes there too may prove nothing;
-   one that doesn't build there is "couldn't run", not a good test.
-   It suits bug fixes. A compiled test of a new function mostly "couldn't
-   run" (Kognit), so **breaking the changed lines on purpose** comes soon
-   after: the only check for new code there. In a worktree, with a limit on
-   the number and the time; "not caught" means "look at this".
+3. **"Did I break it?"** for certain, then **"does the new test fail without
+   the change?"**, then **breaking the changed lines on purpose**: see the
+   next section.
 4. **Hints for `only`**, from the code map: "these test files may cover it".
    Never "run only these", since a wrong choice says all is well. Good for
    unit tests that name the function; useless for tests that drive the
    whole app. And `blast_radius` could end with the last run's result.
 5. DroidACP shows the card (ask first; the protocol's version goes up).
+
+## Did I break it? (slice 3)
+
+"Newly failing" compares with the last run. This compares with a commit:
+the failing tests run a second time here, then on that commit.
+
+**The call:** `run_tests` with `since`, a git commit, as in `blast_radius`
+("HEAD" for the last one). It takes the last run's failures, or the tests in
+`only`. When nothing changed since that commit, it says so and names the
+commit before it, as an agent often commits first and asks after.
+
+**The answers**, one per test, in words that say only what was seen:
+
+| Verdict | When |
+|---|---|
+| passes on abc1234, fails with the changes since | it failed twice here and passed there |
+| failed there too | with the other message, when it failed differently |
+| fails now and then | it passed the second time here; the commit isn't asked. Never counted as a pass |
+| not in abc1234 | the test is newer than the commit |
+| couldn't run there | the build failed, or something is missing: with the output's end |
+
+"The changes since", not "your changes": the user or another agent may have
+made them. With a runner that lists no passes, "passed" and "not there" look
+the same, so the answer is a sixth one, "didn't fail at abc1234": probably
+the changes, and less sure.
+
+**The copy of the commit** is a git worktree, one per project, in
+`~/.cache/plasmallm/tests/<project>/base/`. The user's own folder is never
+stashed or checked out.
+
+- It moves to the asked commit each time and keeps what git ignores
+  (`build/`, `target/`), so only its first build is slow. Cargo, CMake and
+  Gradle then rebuild what differs. No shared `target/`: the two folders
+  would keep rebuilding each other's crates (Kognit).
+- The repository's git hooks are off for it (a post-checkout hook would run).
+- The app's own lists of worktrees leave it out.
+- Settings shows its size next to the command; removing the command removes
+  it, and so do four weeks without use.
+
+**A fresh copy lacks what git ignores.** `cmake --build build` fails
+without a configured `build/`, and Node or Python tests without their
+packages. So a setup gets one more command, `prepare` (`cmake -B build`,
+`npm ci`, `uv sync`), approved like the others. It runs in the copy the first
+time, and again when the command changed or one of the files the setup names
+for it (lockfiles, `CMakeLists.txt`).
+
+- **Never link the main folder's `node_modules` or venv in.** An editable
+  install or a workspace link leads back to the main folder, so the new code
+  would be tested under the old commit's name (Kognit).
+- For the same reason a command naming the project's folder by its full path
+  "couldn't run there".
+- Other ignored files (a `.env`, generated samples) aren't copied.
+
+**Order:** the second run here first; then those that failed again, in the
+copy. When all pass the second time, nothing old is built. The run in the copy
+takes its place among the other tabs' runs like a whole run. More than 20
+failures: the whole set runs instead, as it does when a runner ends at once
+over a name it doesn't know (pytest, for a test newer than the commit).
+
+- With `only`, or when no failure is known, a normal run goes first, so one
+  call does it all.
+- Files edited since a test was seen failing: that it passes now is told as
+  that, not as "fails now and then".
+- These runs don't change what is known of the tests, only the last report.
+
+**Then, with the same copy:**
+
+- **"Does the new test fail without the change?"**: `since` with
+  `tests_from`, the test files to put on top of the old commit. A test that
+  passes there too may prove nothing. It suits bug fixes: a compiled test of
+  a new function "couldn't run there", and tests inside the changed file
+  itself (Rust) can't be told apart.
+- **Breaking the changed lines on purpose**: the only check for new code
+  there. With a limit on the number and the time; "not caught" means "look
+  at this".
+
+**Who:** the verdicts, their text and the names for `only` in `src/testrun`
+(Kognit); the copy, the queue, the tools, the card and Settings in the app.
+The card's look is the user's pick from four pictures (2026-12-25, B of A to
+D with C's headline): the answer in one sentence ("The changes since X broke 1
+test"), then a row for each test with a mark for each try (here, again, on
+the commit) and its verdict, what the changes broke first.
 
 ## Downsides
 

@@ -63,30 +63,36 @@ QString runningFor(const TestJob *job)
 }
 }
 
-TestJob::TestJob(const QString &tab, const TestRun::Setup &setup, const QString &folder, const QStringList &names, const QString &logPath,
-                 const QDateTime &changedSince, QObject *parent)
+TestJob::TestJob(const TestPlan &plan, QObject *parent)
     : QObject(parent)
-    , tab(tab)
-    , folder(folder)
-    , names(names)
-    , logPath(logPath)
-    , m_setup(setup)
-    , m_changedSince(changedSince)
+    , plan(plan)
 {
 }
 
 void TestJob::begin()
 {
     m_startedAt = QDateTime::currentDateTime();
-    m_run = new TestRun::Run(m_setup, folder, this);
-    m_run->setLogFile(logPath);
-    connect(m_run, &TestRun::Run::finished, this, &TestJob::ended);
-    connect(m_run, &TestRun::Run::progress, this, &TestJob::progress);
+    const QPointer<TestJob> self(this);
+    if (plan.before) {
+        m_startRead = m_endRead = true;
+        QThreadPool::globalInstance()->start([self, before = plan.before] {
+            const TestPlan::Ready ready = before();
+            QMetaObject::invokeMethod(
+                QCoreApplication::instance(),
+                [self, ready] {
+                    if (self) {
+                        self->run(ready);
+                    }
+                },
+                Qt::QueuedConnection);
+        });
+        Q_EMIT started();
+        return;
+    }
 
     // The commit, and what changed since the last run: before the tests
     // write files of their own.
-    const QPointer<TestJob> self(this);
-    QThreadPool::globalInstance()->start([self, folder = folder, since = m_changedSince] {
+    QThreadPool::globalInstance()->start([self, folder = plan.folder, since = plan.changedSince] {
         const QString head = QString::fromUtf8(git(folder, {u"rev-parse"_s, u"--short"_s, u"HEAD"_s})).trimmed();
         const QStringList changed = since.isValid() ? changedAfter(folder, since, true) : QStringList();
         QMetaObject::invokeMethod(
@@ -101,15 +107,36 @@ void TestJob::begin()
             },
             Qt::QueuedConnection);
     });
-
     Q_EMIT started();
+    run({});
+}
+
+void TestJob::run(const TestPlan::Ready &ready)
+{
+    TestRun::Result result;
+    result.names = plan.names;
+    result.startedAt = m_startedAt;
+    if (m_stopAsked) {
+        result.stopped = true;
+        ended(result);
+        return;
+    }
+    if (!ready.error.isEmpty()) {
+        result.couldNotStart = true;
+        result.error = ready.error;
+        ended(result);
+        return;
+    }
+    TestRun::Setup setup = plan.setup;
+    setup.timeoutSeconds = qMin(setup.timeoutSeconds + ready.moreSeconds, TestRun::MostTimeout);
+    m_run = new TestRun::Run(setup, plan.folder, this);
+    m_run->setLogFile(plan.logPath);
+    connect(m_run, &TestRun::Run::finished, this, &TestJob::ended);
+    connect(m_run, &TestRun::Run::progress, this, &TestJob::progress);
     QString why;
-    if (!m_run->start(names, &why)) {
-        TestRun::Result result;
+    if (!m_run->start(plan.names, &why, ready.prepare)) {
         result.couldNotStart = true;
         result.error = why;
-        result.names = names;
-        result.startedAt = m_startedAt;
         ended(result);
     }
 }
@@ -123,10 +150,15 @@ void TestJob::stop()
         m_run->stop();
         return;
     }
+    if (!waiting()) {
+        // The copy is being made: git isn't cut off halfway, run() ends it.
+        m_stopAsked = true;
+        return;
+    }
     // Its turn hadn't come.
     TestRun::Result result;
     result.stopped = true;
-    result.names = names;
+    result.names = plan.names;
     result.startedAt = QDateTime::currentDateTime();
     m_result = result;
     m_done = m_startRead = m_endRead = true;
@@ -140,10 +172,14 @@ void TestJob::ended(const TestRun::Result &result)
     }
     m_done = true;
     m_result = result;
+    if (plan.before) {
+        maybeDone();
+        return;
+    }
     // What was edited while they ran: the result may be of a mix. Only files
     // git keeps, as tests write others themselves.
     const QPointer<TestJob> self(this);
-    QThreadPool::globalInstance()->start([self, folder = folder, since = m_startedAt] {
+    QThreadPool::globalInstance()->start([self, folder = plan.folder, since = m_startedAt] {
         const QStringList changed = changedAfter(folder, since, false);
         QMetaObject::invokeMethod(
             QCoreApplication::instance(),
@@ -176,10 +212,9 @@ TestQueue *TestQueue::instance()
     return queue;
 }
 
-TestJob *TestQueue::add(const QString &tab, const TestRun::Setup &setup, const QString &folder, const QStringList &names, const QString &logPath,
-                        const QDateTime &changedSince)
+TestJob *TestQueue::add(const TestPlan &plan)
 {
-    auto *job = new TestJob(tab, setup, folder, names, logPath, changedSince, this);
+    auto *job = new TestJob(plan, this);
     m_jobs.append(job);
     connect(job, &TestJob::finished, this, [this, job] {
         m_jobs.removeOne(job);
@@ -203,7 +238,7 @@ void TestQueue::drop(TestJob *job)
 const TestJob *TestQueue::blocking(const TestJob *job) const
 {
     for (const TestJob *other : m_jobs) {
-        if (other != job && !other->waiting() && (other->folder == job->folder || (other->whole() && job->whole()))) {
+        if (other != job && !other->waiting() && (other->plan.folder == job->plan.folder || (other->plan.takesTurn() && job->plan.takesTurn()))) {
             return other;
         }
     }
@@ -239,14 +274,14 @@ QString TestQueue::aheadOf(const TestJob *job) const
         // Another waiting one goes first, or its turn is just coming.
         return {};
     }
-    return u"the tests of the tab %1 (%2)"_s.arg(other->tab, runningFor(other));
+    return u"the tests of the tab %1 (%2)"_s.arg(other->plan.tab, runningFor(other));
 }
 
 QStringList TestQueue::describeRunning() const
 {
     QStringList out;
     for (const TestJob *job : running()) {
-        out.append(u"%1 (%2)"_s.arg(job->tab, runningFor(job)));
+        out.append(u"%1 (%2)"_s.arg(job->plan.tab, runningFor(job)));
     }
     return out;
 }

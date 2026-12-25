@@ -69,7 +69,7 @@ bool Run::running() const
     return process != nullptr || reading != nullptr;
 }
 
-bool Run::start(const QStringList &names, QString *why)
+bool Run::start(const QStringList &names, QString *why, bool prepare)
 {
     if (running()) {
         if (why) {
@@ -107,13 +107,24 @@ bool Run::start(const QStringList &names, QString *why)
         }
     }
     limit->start(setup.timeoutSeconds * 1000);
-    building = !setup.buildProgram.isEmpty();
-    if (building) {
-        startStep(setup.buildProgram, setup.buildArguments);
+    if (prepare && !setup.prepareProgram.isEmpty()) {
+        step = Step::Prepare;
+        startStep(setup.prepareProgram, setup.prepareArguments);
     } else {
-        startStep(setup.program, testArguments);
+        startBuildOrTests();
     }
     return true;
+}
+
+void Run::startBuildOrTests()
+{
+    if (!setup.buildProgram.isEmpty()) {
+        step = Step::Build;
+        startStep(setup.buildProgram, setup.buildArguments);
+    } else {
+        step = Step::Tests;
+        startStep(setup.program, testArguments);
+    }
 }
 
 void Run::stop()
@@ -145,7 +156,7 @@ void Run::startStep(const QString &program, const QStringList &arguments)
             log->flush();
         }
         output += got;
-        if (!building) {
+        if (step == Step::Tests) {
             countLines(got);
         }
         if (output.size() > MostOutput) {
@@ -170,20 +181,27 @@ void Run::startStep(const QString &program, const QStringList &arguments)
 void Run::stepEnded(int exitCode, bool crashed)
 {
     const QString shown = asShown(QString::fromUtf8(output));
-    if (building) {
+    if (step != Step::Tests) {
         if (result.timedOut || result.stopped || exitCode != 0 || crashed) {
-            result.buildFailed = !result.timedOut && !result.stopped;
+            const bool failed = !result.timedOut && !result.stopped;
+            (step == Step::Prepare ? result.prepareFailed : result.buildFailed) = failed;
             result.exitCode = exitCode;
             result.crashed = crashed;
             result.tail = shown.section(u'\n', -41);
             finish();
             return;
         }
-        building = false;
+        const Step ended = step;
         output.clear();
+        process->disconnect(this);
         process->deleteLater();
         process = nullptr;
-        startStep(setup.program, testArguments);
+        if (ended == Step::Prepare) {
+            startBuildOrTests();
+        } else {
+            step = Step::Tests;
+            startStep(setup.program, testArguments);
+        }
         return;
     }
     result.exitCode = exitCode;

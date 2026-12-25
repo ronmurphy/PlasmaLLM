@@ -35,6 +35,7 @@ class JsonRpcPeer;
 class CodeMap;
 namespace TestRun
 {
+struct Comparison;
 struct Result;
 }
 namespace Blast
@@ -1197,7 +1198,13 @@ private:
     void testSetupTool(int callId, const QJsonObject &arguments);
     void waitForTests(int callId);
     void showTests();
+    struct Tests;
+    void startTests(const QStringList &names, const QDateTime &changedSince, bool inCopy = false);
     void testsFinished(const TestRun::Result &result);
+    void testsAsked(const std::shared_ptr<Tests> &tests, const TestRun::Result &result);
+    void rememberReport(const std::shared_ptr<Tests> &tests, const QString &report);
+    void showEndedTests(const std::shared_ptr<Tests> &tests, const TestRun::Result &result, const TestRun::Comparison &changes, const QString &report);
+    void tellTests(const std::shared_ptr<Tests> &tests, const QString &report);
     void deliverTests();
     void dropTests();
     QString testsUnderWay() const;
@@ -1444,7 +1451,6 @@ private:
     QList<std::pair<int, QJsonObject>> m_blastWaitingCalls;
     // This tab's run of its tests, and a result waiting for the turn to end,
     // with the chat it's for.
-    struct Tests;
     std::shared_ptr<Tests> m_tests;
     QString m_testsMessage;
     QString m_testsMessageFor;
